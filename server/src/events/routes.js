@@ -71,7 +71,7 @@ router.post('/', requireDevHost, express.json({ limit: '32kb' }), async (req, re
     // Invite-only: every invitee must be an existing user, otherwise nothing is saved
     let inviteeIds = [];
     if (value.visibility === 'invite_only') {
-      const found = await client.query('SELECT id, email FROM users WHERE email = ANY($1::text[])', [value.invites]);
+      const found = await client.query('SELECT id, email FROM users WHERE lower(email) = ANY($1::text[])', [value.invites]);
       const foundEmails = new Set(found.rows.map((row) => row.email.toLowerCase()));
       const unknown = value.invites.filter((email) => !foundEmails.has(email));
       if (unknown.length > 0) {
@@ -117,7 +117,7 @@ router.post('/', requireDevHost, express.json({ limit: '32kb' }), async (req, re
     if (inviteeIds.length > 0) {
       const invited = await client.query(
         `INSERT INTO event_invites (event_id, user_id)
-         SELECT $1, unnest($2::uuid[])
+         SELECT $1::uuid, unnest($2::uuid[])
          ON CONFLICT DO NOTHING`,
         [event.id, inviteeIds]
       );

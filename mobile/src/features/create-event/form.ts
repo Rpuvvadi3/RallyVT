@@ -35,9 +35,31 @@ export const CATEGORIES: CategoryOption[] = [
   { key: 'arts', label: 'Arts', category: 'arts', tags: [] },
 ];
 
+// ---- Recommended to bring: saved as tags like "bring-water-bottle" (events.tags text[]; no schema change) ----
+export interface BringOption {
+  key: string;
+  label: string;
+}
+
+export const BRING_OPTIONS: BringOption[] = [
+  { key: 'hokie-passport', label: 'Hokie Passport' },
+  { key: 'water-bottle', label: 'Water Bottle' },
+  { key: 'sports-gear', label: 'Sports Gear' },
+  { key: 'laptop-charger', label: 'Laptop / Charger' },
+  { key: 'lawn-blanket', label: 'Lawn Blanket' },
+];
+
 // ---- Form state ----
 export type DateChip = 'today' | 'tomorrow' | 'weekend' | 'custom';
 export type Visibility = 'public' | 'invite_only';
+
+// The schedule fields that "Happening Right Now" overwrites (kept so switching it off restores them)
+export interface Schedule {
+  dateChip: DateChip;
+  date: Date;
+  startMin: number;
+  endMin: number;
+}
 
 export interface FormState {
   title: string;
@@ -55,6 +77,9 @@ export interface FormState {
   inviteInput: string;
   invites: string[];
   description: string;
+  bring: string[]; // BringOption keys
+  liveNow: boolean; // "Happening Right Now": start = the moment of publishing
+  savedSchedule: Schedule | null;
 }
 
 export type FormErrors = Partial<Record<'title' | 'category' | 'startsAt' | 'endsAt' | 'location' | 'locationDetails' | 'capacity' | 'invites' | 'description', string>>;
@@ -140,7 +165,77 @@ export function initialForm(now: Date = new Date()): FormState {
     inviteInput: '',
     invites: [],
     description: '',
+    bring: [],
+    liveNow: false,
+    savedSchedule: null,
   };
+}
+
+// ---- Happening Right Now ----
+// Starts at the current minute and keeps the same length when refreshed. The server accepts a start up to 5 minutes
+// in the past for a NEW event, so the screen refreshes a stale "now" right before sending (never during a retry).
+const LIVE_DEFAULT_LENGTH = 60;
+const LIVE_STALE_MS = 60 * 1000;
+
+export function startLiveNow(form: FormState, now: Date): Partial<FormState> {
+  const startMin = now.getHours() * 60 + now.getMinutes();
+  return {
+    liveNow: true,
+    savedSchedule: form.savedSchedule ?? { dateChip: form.dateChip, date: form.date, startMin: form.startMin, endMin: form.endMin },
+    dateChip: 'today',
+    date: startOfDay(now),
+    startMin,
+    endMin: (startMin + LIVE_DEFAULT_LENGTH) % MINUTES_PER_DAY,
+  };
+}
+
+export function stopLiveNow(form: FormState): Partial<FormState> {
+  const saved = form.savedSchedule ?? initialForm();
+  return {
+    liveNow: false,
+    savedSchedule: null,
+    dateChip: saved.dateChip,
+    date: saved.date,
+    startMin: saved.startMin,
+    endMin: saved.endMin,
+  };
+}
+
+// A patch that moves a stale "now" forward (keeping the event length), or null when it is still fresh
+export function refreshLiveNow(form: FormState, now: Date): Partial<FormState> | null {
+  if (!form.liveNow) return null;
+  const { startsAt } = resolveTimes(form.date, form.startMin, form.endMin);
+  if (now.getTime() - startsAt.getTime() < LIVE_STALE_MS) return null;
+  const length = (form.endMin - form.startMin + MINUTES_PER_DAY) % MINUTES_PER_DAY || LIVE_DEFAULT_LENGTH;
+  const startMin = now.getHours() * 60 + now.getMinutes();
+  return { dateChip: 'today', date: startOfDay(now), startMin, endMin: (startMin + length) % MINUTES_PER_DAY };
+}
+
+// True when nothing has been filled in yet (nothing worth saving as a draft)
+export function isBlank(form: FormState): boolean {
+  return (
+    form.title.trim() === '' &&
+    form.categoryKey === null &&
+    form.landmarkId === null &&
+    form.locationDetails.trim() === '' &&
+    form.description.trim() === '' &&
+    form.invites.length === 0 &&
+    form.bring.length === 0 &&
+    !form.liveNow
+  );
+}
+
+// ---- Calendar: weeks (Sunday first) of a month, with null for the blanks before the 1st and after the last day ----
+export function monthGrid(year: number, month: number): (Date | null)[][] {
+  const cells: (Date | null)[] = [];
+  const leading = new Date(year, month, 1).getDay();
+  for (let i = 0; i < leading; i++) cells.push(null);
+  const days = new Date(year, month + 1, 0).getDate();
+  for (let day = 1; day <= days; day++) cells.push(new Date(year, month, day));
+  while (cells.length % 7 !== 0) cells.push(null);
+  const weeks: (Date | null)[][] = [];
+  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+  return weeks;
 }
 
 // ---- Invitees: "alex" and "Alex@VT.edu" both mean alex@vt.edu ----
@@ -165,7 +260,9 @@ export function parseCapacity(form: Pick<FormState, 'unlimited' | 'capacityText'
 }
 
 // ---- Validation ----
-export function validateForm(form: FormState, now: Date): FormErrors {
+// `skipStartCheck` is used when re-sending a request whose outcome we never learned: the server may already have
+// saved it, and it answers a repeat of a saved request with success even after the start time has passed.
+export function validateForm(form: FormState, now: Date, options: { skipStartCheck?: boolean } = {}): FormErrors {
   const errors: FormErrors = {};
 
   const title = form.title.trim();
@@ -175,7 +272,9 @@ export function validateForm(form: FormState, now: Date): FormErrors {
   if (!form.categoryKey) errors.category = 'Pick a category.';
 
   const { startsAt, endsAt } = resolveTimes(form.date, form.startMin, form.endMin);
-  if (startsAt.getTime() <= now.getTime()) errors.startsAt = 'The start time must be in the future.';
+  if (!options.skipStartCheck && !form.liveNow && startsAt.getTime() <= now.getTime()) {
+    errors.startsAt = 'The start time must be in the future.';
+  }
   if (form.endMin === form.startMin) errors.endsAt = 'End time must be different from the start time.';
   else if (endsAt.getTime() - startsAt.getTime() > MAX_DURATION_MS) errors.endsAt = 'Events can last at most 24 hours.';
 
@@ -222,7 +321,7 @@ export function buildPayload(form: FormState, id: string): EventPayload {
     title: form.title.trim(),
     description: form.description.trim() || null,
     category: category.category,
-    tags: category.tags,
+    tags: [...category.tags, ...BRING_OPTIONS.filter((option) => form.bring.includes(option.key)).map((option) => `bring-${option.key}`)],
     startsAt: startsAt.toISOString(),
     endsAt: endsAt.toISOString(),
     locationName: landmark.label,

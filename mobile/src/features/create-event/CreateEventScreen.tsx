@@ -6,7 +6,7 @@ import {
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,6 +14,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -22,10 +23,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors } from '@/constants/colors';
 
+import { AppHeader } from './AppHeader';
 import { createEvent, type SavedEvent } from './api';
+import { DateCalendar } from './DateCalendar';
+import { clearDraft, loadDraft, saveDraft } from './draft';
 import {
-  CATEGORIES,
+  BRING_OPTIONS,
   CAPACITY_MAX,
+  CATEGORIES,
   DESCRIPTION_MAX,
   DETAILS_MAX,
   MAX_INVITES,
@@ -38,33 +43,25 @@ import {
   formatDuration,
   formatTime,
   initialForm,
+  isBlank,
   isSameDay,
   isValidInvite,
   makeRequestId,
   nextWeekend,
   normalizeInvite,
+  refreshLiveNow,
   resolveTimes,
+  startLiveNow,
   startOfDay,
+  stopLiveNow,
   validateForm,
   type CategoryKey,
   type DateChip,
   type FormState,
 } from './form';
-import { GROUP_LABELS, LANDMARKS, findLandmark, type LandmarkGroup } from './landmarks';
-
-type IconName = ComponentProps<typeof MaterialIcons>['name'];
-
-// Design tokens from the Stitch DESIGN.md (the shared colors file covers maroon/orange/text)
-const ui = {
-  surfaceMuted: '#F8F9FA',
-  surfaceSubtle: '#F1F3F5',
-  border: '#E9ECEF',
-  text: '#1E293B',
-  textMuted: '#475569',
-  primaryFixed: '#ffd9df',
-  secondaryFixed: '#ffdbc8',
-  warnBackground: '#FFF4E5',
-};
+import { LocationPicker } from './LocationPicker';
+import { Card, CardTitle, Chip, FieldError, RoundButton, Star, partStyles, type IconName } from './parts';
+import { MAX_PAGE_WIDTH, shadow, ui } from './theme';
 
 const CATEGORY_ICONS: Record<CategoryKey, IconName> = {
   sports: 'sports-volleyball',
@@ -94,80 +91,37 @@ interface Published {
   recovered: boolean;
 }
 
-// ---- Small building blocks ----
-function Card({ children }: { children: ReactNode }) {
-  return <View style={styles.card}>{children}</View>;
-}
-
-function CardTitle({ icon, color, children, right, required }: { icon: IconName; color: string; children: string; right?: ReactNode; required?: boolean }) {
+function TimeBox({
+  label,
+  icon,
+  minutes,
+  onChange,
+  note,
+  disabled,
+}: {
+  label: string;
+  icon: IconName;
+  minutes: number;
+  onChange: (minutes: number) => void;
+  note?: string;
+  disabled?: boolean;
+}) {
   return (
-    <View style={styles.rowBetween}>
-      <View style={styles.iconLabel}>
-        <MaterialIcons name={icon} size={18} color={color} />
-        <Text style={styles.cardTitle}>
-          {children}
-          {required ? <Text style={styles.star}> *</Text> : null}
-        </Text>
-      </View>
-      {right}
-    </View>
-  );
-}
-
-function FieldError({ message }: { message?: string }) {
-  if (!message) return null;
-  return (
-    <Text style={styles.errorText} accessibilityLiveRegion="polite">
-      {message}
-    </Text>
-  );
-}
-
-function Chip({ label, selected, onPress, icon }: { label: string; selected: boolean; onPress: () => void; icon?: IconName }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={[styles.chip, selected && styles.chipSelected]}>
-      {icon && <MaterialIcons name={icon} size={16} color={selected ? colors.white : ui.textMuted} />}
-      <Text style={[styles.chipText, selected && styles.chipTextSelected]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function RoundButton({ icon, label, onPress, disabled }: { icon: IconName; label: string; onPress: () => void; disabled?: boolean }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={disabled}
-      onPress={onPress}
-      hitSlop={6}
-      style={[styles.roundButton, disabled && styles.disabled]}>
-      <MaterialIcons name={icon} size={18} color={ui.text} />
-    </Pressable>
-  );
-}
-
-function TimeBox({ label, icon, minutes, onChange, note }: { label: string; icon: IconName; minutes: number; onChange: (minutes: number) => void; note?: string }) {
-  return (
-    <View style={styles.timeColumn}>
-      <Text style={styles.smallLabel}>{label}</Text>
+    <View style={[styles.timeColumn, disabled && partStyles.disabled]}>
+      <Text style={partStyles.smallLabel}>{label}</Text>
       <View style={styles.timeBox}>
-        <RoundButton icon="remove" label={`${label} 15 minutes earlier`} onPress={() => onChange(clampMinutes(minutes - TIME_STEP))} />
+        <RoundButton icon="remove" label={`${label} 15 minutes earlier`} disabled={disabled} onPress={() => onChange(clampMinutes(minutes - TIME_STEP))} />
         <View style={styles.timeValue}>
           <MaterialIcons name={icon} size={16} color={ui.textMuted} />
           <Text style={styles.timeText}>{formatTime(minutes)}</Text>
         </View>
-        <RoundButton icon="add" label={`${label} 15 minutes later`} onPress={() => onChange(clampMinutes(minutes + TIME_STEP))} />
+        <RoundButton icon="add" label={`${label} 15 minutes later`} disabled={disabled} onPress={() => onChange(clampMinutes(minutes + TIME_STEP))} />
       </View>
-      {note ? <Text style={styles.noteText}>{note}</Text> : null}
+      {note ? <Text style={partStyles.noteText}>{note}</Text> : null}
     </View>
   );
 }
 
-// ---- The screen ----
 export default function CreateEventScreen() {
   const router = useRouter();
   const [fontsLoaded, fontError] = useFonts({
@@ -176,7 +130,8 @@ export default function CreateEventScreen() {
     PlusJakartaSans_700Bold,
   });
 
-  const [form, setForm] = useState<FormState>(() => initialForm());
+  const [form, setForm] = useState<FormState>(() => loadDraft() ?? initialForm());
+  const [draftRestored, setDraftRestored] = useState(() => loadDraft() !== null);
   const [phase, setPhase] = useState<Phase>('editing');
   const [showErrors, setShowErrors] = useState(false);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -185,6 +140,8 @@ export default function CreateEventScreen() {
   const [inviteError, setInviteError] = useState('');
   const [published, setPublished] = useState<Published | null>(null);
   const [needsRetry, setNeedsRetry] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [recurringNote, setRecurringNote] = useState(false);
 
   // One request at a time, and one request id per distinct form content (reused when the same content is retried)
   const inFlight = useRef(false);
@@ -205,17 +162,20 @@ export default function CreateEventScreen() {
 
   function chooseDate(chip: DateChip) {
     const today = startOfDay(new Date());
+    if (chip === 'custom') {
+      update({ dateChip: 'custom' });
+      setCalendarOpen((open) => !open);
+      return;
+    }
+    setCalendarOpen(false);
     if (chip === 'today') update({ dateChip: chip, date: today });
     else if (chip === 'tomorrow') update({ dateChip: chip, date: addDays(today, 1) });
-    else if (chip === 'weekend') update({ dateChip: chip, date: nextWeekend(today) });
-    else update({ dateChip: 'custom' });
+    else update({ dateChip: chip, date: nextWeekend(today) });
   }
 
-  function stepDate(days: number) {
-    const today = startOfDay(new Date());
-    const next = addDays(form.date, days);
-    if (next.getTime() < today.getTime() || next.getTime() > addDays(today, 365).getTime()) return;
-    update({ date: next, dateChip: 'custom' });
+  function toggleLive(on: boolean) {
+    setCalendarOpen(false);
+    update(on ? startLiveNow(form, new Date()) : stopLiveNow(form));
   }
 
   function changeStart(minutes: number) {
@@ -228,6 +188,10 @@ export default function CreateEventScreen() {
     const current = Number(form.capacityText);
     const base = Number.isFinite(current) && form.capacityText.trim() !== '' ? current : 1;
     update({ unlimited: false, capacityText: String(Math.min(CAPACITY_MAX, Math.max(1, base + delta))) });
+  }
+
+  function toggleBring(key: string) {
+    update({ bring: form.bring.includes(key) ? form.bring.filter((item) => item !== key) : [...form.bring, key] });
   }
 
   function addInvite() {
@@ -255,12 +219,18 @@ export default function CreateEventScreen() {
     else router.replace('/');
   }
 
-  function startOver() {
+  // Drafts live in memory only (see draft.ts). A blank form has nothing worth saving.
+  function saveDraftAndExit() {
+    if (!isBlank(form)) saveDraft(form);
+    leave();
+  }
+
+  function discardDraft() {
+    clearDraft();
     attempt.current = null;
     uncertainId.current = null;
     setForm(initialForm());
-    setPhase('editing');
-    setPublished(null);
+    setDraftRestored(false);
     setShowErrors(false);
     setBanner(null);
     setServerFields({});
@@ -268,11 +238,39 @@ export default function CreateEventScreen() {
     setNeedsRetry(false);
   }
 
+  function startOver() {
+    discardDraft();
+    setPhase('editing');
+    setPublished(null);
+    setCalendarOpen(false);
+    setRecurringNote(false);
+  }
+
   async function publish() {
     if (inFlight.current) return;
+    const now = new Date();
 
-    const found = validateForm(form, new Date());
-    if (Object.keys(found).length > 0) {
+    // "Happening Right Now": move a stale "now" forward, but never while retrying an uncertain request,
+    // because the retry must send exactly the same content so the server recognizes it.
+    let working = form;
+    const pending = attempt.current !== null && uncertainId.current === attempt.current.id;
+    if (!pending) {
+      const refresh = refreshLiveNow(form, now);
+      if (refresh) {
+        working = { ...form, ...refresh };
+        setForm(working);
+      }
+    }
+
+    // Everything except the start time first, so we can tell whether this is a retry of the pending request
+    if (Object.keys(validateForm(working, now, { skipStartCheck: true })).length > 0) {
+      setShowErrors(true);
+      setBanner({ tone: 'error', text: 'Fix the highlighted fields to publish.' });
+      return;
+    }
+    const fingerprint = JSON.stringify(buildPayload(working, ''));
+    const retrying = pending && attempt.current?.fingerprint === fingerprint;
+    if (!retrying && Object.keys(validateForm(working, now)).length > 0) {
       setShowErrors(true);
       setBanner({ tone: 'error', text: 'Fix the highlighted fields to publish.' });
       return;
@@ -283,15 +281,15 @@ export default function CreateEventScreen() {
     setBanner(null);
     try {
       // Same content -> same request id, so retrying after a lost response cannot create a second event
-      const fingerprint = JSON.stringify(buildPayload(form, ''));
       if (!attempt.current || attempt.current.fingerprint !== fingerprint) {
         attempt.current = { fingerprint, id: makeRequestId() };
       }
       const requestId = attempt.current.id;
-      const result = await createEvent(buildPayload(form, requestId));
+      const result = await createEvent(buildPayload(working, requestId));
 
       switch (result.kind) {
         case 'created':
+          clearDraft();
           setPublished({ event: result.event, invitedCount: result.invitedCount, recovered: result.replay && uncertainId.current === requestId });
           setPhase('published');
           return;
@@ -338,17 +336,16 @@ export default function CreateEventScreen() {
   const errors = showErrors ? { ...clientErrors, ...serverFields } : serverFields;
   const times = resolveTimes(form.date, form.startMin, form.endMin);
   const duration = form.endMin === form.startMin ? null : times.endsAt.getTime() - times.startsAt.getTime();
-  const landmark = findLandmark(form.landmarkId);
-  const query = form.locationQuery.trim().toLowerCase();
   const submitting = phase === 'submitting';
-  const groups: LandmarkGroup[] = ['campus', 'blacksburg'];
   const today = startOfDay(new Date());
+  const locked = form.liveNow; // "Happening Right Now" fixes the date and start time
 
   // ---- Published ----
   if (phase === 'published' && published) {
     const { event, invitedCount, recovered } = published;
     return (
       <SafeAreaView style={styles.screen}>
+        <AppHeader />
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.page}>
             <View style={[styles.card, styles.successCard]}>
@@ -380,23 +377,34 @@ export default function CreateEventScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView style={styles.flex} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <AppHeader />
+      <KeyboardAvoidingView style={partStyles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView style={partStyles.flex} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.page}>
-            {/* Top strip */}
-            <View style={styles.rowBetween}>
+            {/* Cancel strip (Auto-saved / Preview from the mockup are left out: nothing auto-saves and there is no preview) */}
+            <View style={styles.strip}>
               <Pressable accessibilityRole="button" accessibilityLabel="Cancel" onPress={leave} style={styles.cancelButton}>
                 <MaterialIcons name="close" size={20} color={ui.textMuted} />
                 <Text style={styles.cancelText}>Cancel</Text>
               </Pressable>
             </View>
 
+            {draftRestored && (
+              <View style={styles.draftBanner}>
+                <MaterialIcons name="edit-note" size={18} color={colors.orange} />
+                <Text style={styles.draftText}>Draft restored. Drafts are kept in memory only, so they are lost if you close or reload the app.</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Discard draft" hitSlop={8} onPress={discardDraft}>
+                  <Text style={styles.draftDiscard}>Discard</Text>
+                </Pressable>
+              </View>
+            )}
+
             {/* Header */}
             <View style={styles.headerRow}>
               <View style={styles.headerIcon}>
                 <MaterialIcons name="campaign" size={20} color={colors.white} />
               </View>
-              <View style={styles.flex}>
+              <View style={partStyles.flex}>
                 <Text style={styles.title} accessibilityRole="header">
                   Create Campus Event
                 </Text>
@@ -406,11 +414,7 @@ export default function CreateEventScreen() {
 
             {/* Title + category */}
             <Card>
-              <CardTitle
-                icon="edit-note"
-                required
-                color={colors.maroon}
-                right={<Text style={styles.counter}>{form.title.length}/{TITLE_MAX}</Text>}>
+              <CardTitle icon="edit-note" required color={colors.maroon} right={<Text style={styles.counter}>{form.title.length}/{TITLE_MAX}</Text>}>
                 Event Title
               </CardTitle>
               <TextInput
@@ -424,10 +428,11 @@ export default function CreateEventScreen() {
               />
               <FieldError message={errors.title} />
 
-              <View style={styles.iconLabel}>
+              <View style={partStyles.iconLabel}>
                 <MaterialIcons name="category" size={16} color={colors.orange} />
-                <Text style={styles.sectionLabel}>
-                  Category / Vibe<Text style={styles.star}> *</Text>
+                <Text style={partStyles.sectionLabel}>
+                  Category / Vibe
+                  <Star />
                 </Text>
               </View>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipScroller}>
@@ -446,37 +451,66 @@ export default function CreateEventScreen() {
 
             {/* When */}
             <Card>
-              <View style={styles.iconLabel}>
+              <View style={styles.liveBox}>
+                <View style={styles.liveIcon}>
+                  <MaterialIcons name="bolt" size={18} color={colors.white} />
+                </View>
+                <View style={[partStyles.flex, partStyles.shrinkable]}>
+                  <Text style={styles.liveTitle}>Happening Right Now!</Text>
+                  <Text style={styles.liveSubtitle}>Spontaneous drop-in: starts the moment you publish.</Text>
+                </View>
+                <Switch
+                  accessibilityLabel="Happening right now"
+                  value={form.liveNow}
+                  onValueChange={toggleLive}
+                  trackColor={{ false: ui.surfaceHigh, true: colors.orange }}
+                  thumbColor={colors.white}
+                />
+              </View>
+
+              <View style={partStyles.iconLabel}>
                 <MaterialIcons name="calendar-month" size={16} color={colors.maroon} />
-                <Text style={styles.sectionLabel}>
-                  When is it?<Text style={styles.star}> *</Text>
+                <Text style={partStyles.sectionLabel}>
+                  When is it?
+                  <Star />
                 </Text>
               </View>
-              <View style={styles.dateChipRow}>
+              <View style={[styles.dateChipRow, locked && partStyles.disabled]}>
                 {DATE_CHIPS.map((chip) => (
                   <Pressable
                     key={chip.key}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: form.dateChip === chip.key }}
+                    accessibilityState={{ selected: form.dateChip === chip.key, disabled: locked }}
+                    disabled={locked}
                     onPress={() => chooseDate(chip.key)}
                     style={[styles.dateChip, form.dateChip === chip.key && styles.dateChipSelected]}>
                     {chip.icon && <MaterialIcons name={chip.icon} size={14} color={form.dateChip === chip.key ? colors.white : ui.text} />}
-                    <Text style={[styles.dateChipText, form.dateChip === chip.key && styles.chipTextSelected]}>{chip.label}</Text>
+                    <Text style={[styles.dateChipText, form.dateChip === chip.key && styles.dateChipTextSelected]}>{chip.label}</Text>
                   </Pressable>
                 ))}
               </View>
 
-              <View style={styles.dateStepper}>
-                <RoundButton icon="chevron-left" label="Previous day" onPress={() => stepDate(-1)} disabled={form.date.getTime() <= today.getTime()} />
+              <View style={[styles.dateSummary, locked && partStyles.disabled]}>
+                <MaterialIcons name="event" size={16} color={ui.textMuted} />
                 <Text style={styles.dateText} accessibilityLiveRegion="polite">
                   {formatDate(form.date)}
                   {isSameDay(form.date, today) ? ' (today)' : ''}
                 </Text>
-                <RoundButton icon="chevron-right" label="Next day" onPress={() => stepDate(1)} />
               </View>
 
+              {calendarOpen && !locked && (
+                <DateCalendar
+                  value={form.date}
+                  today={today}
+                  onSelect={(date) => {
+                    update({ date, dateChip: 'custom' });
+                    setCalendarOpen(false);
+                  }}
+                />
+              )}
+
               <View style={styles.timeRow}>
-                <TimeBox label="Start Time" icon="schedule" minutes={form.startMin} onChange={changeStart} />
+                <TimeBox label="Start Time" icon="schedule" minutes={form.startMin} onChange={changeStart} disabled={locked} />
                 <TimeBox
                   label="End Time"
                   icon="update"
@@ -485,13 +519,37 @@ export default function CreateEventScreen() {
                   note={times.overnight && form.endMin !== form.startMin ? 'ends next day' : undefined}
                 />
               </View>
+
               <View style={styles.durationRow}>
-                <View style={styles.greenDot} />
-                <Text style={styles.noteText}>
-                  Total Duration: <Text style={styles.noteStrong}>{duration === null ? '—' : formatDuration(duration)}</Text>
-                </Text>
+                <View style={styles.durationLeft}>
+                  <View style={styles.greenDot} />
+                  <Text style={partStyles.noteText}>
+                    Total Duration: <Text style={partStyles.noteStrong}>{duration === null ? '—' : formatDuration(duration)}</Text>
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Add recurring (coming soon)"
+                  accessibilityState={{ expanded: recurringNote }}
+                  onPress={() => setRecurringNote((open) => !open)}
+                  style={styles.recurringButton}>
+                  <Text style={styles.recurringText}>+ Add recurring</Text>
+                  <View style={styles.soonBadge}>
+                    <Text style={styles.soonText}>SOON</Text>
+                  </View>
+                </Pressable>
               </View>
-              <Text style={styles.noteText}>Times use this device&apos;s timezone.</Text>
+              {recurringNote && (
+                <View style={styles.recurringNote}>
+                  <MaterialIcons name="info-outline" size={16} color={colors.orange} />
+                  <Text style={styles.recurringNoteText}>
+                    Recurring events aren&apos;t supported yet, so nothing is repeated or saved as a series. For now, create each date as its own event.
+                  </Text>
+                </View>
+              )}
+              <Text style={partStyles.noteText}>
+                {form.liveNow ? 'Starts the moment you publish; set when it ends. ' : ''}Times use this device&apos;s timezone.
+              </Text>
               <FieldError message={errors.startsAt} />
               <FieldError message={errors.endsAt} />
             </Card>
@@ -501,64 +559,14 @@ export default function CreateEventScreen() {
               <CardTitle icon="fmd-good" required color={colors.orange} right={<Text style={styles.maroonSmall}>VT Blacksburg</Text>}>
                 Campus Location
               </CardTitle>
-              <View style={styles.searchRow}>
-                <MaterialIcons name="search" size={20} color={ui.textMuted} />
-                <TextInput
-                  style={styles.searchInput}
-                  accessibilityLabel="Filter locations"
-                  placeholder="Search campus & Blacksburg spots"
-                  placeholderTextColor={ui.textMuted}
-                  value={form.locationQuery}
-                  onChangeText={(locationQuery) => setForm((current) => ({ ...current, locationQuery }))}
-                />
-              </View>
-              <Text style={styles.noteText}>Supported locations: VT campus and select Blacksburg spots. Pick one below, then add exact details.</Text>
-
-              {groups.map((group) => {
-                const items = LANDMARKS.filter(
-                  (item) => item.group === group && (query === '' || item.label.toLowerCase().includes(query)),
-                );
-                if (items.length === 0) return null;
-                return (
-                  <View key={group} style={styles.landmarkGroup}>
-                    <Text style={styles.groupLabel}>{GROUP_LABELS[group]}</Text>
-                    <View style={styles.wrapRow}>
-                      {items.map((item) => {
-                        const selected = form.landmarkId === item.id;
-                        return (
-                          <Pressable
-                            key={item.id}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected }}
-                            onPress={() => update({ landmarkId: item.id })}
-                            style={[styles.landmarkPill, selected && styles.landmarkPillSelected]}>
-                            {selected && <MaterialIcons name="check" size={14} color={colors.maroonDark} />}
-                            <Text style={[styles.landmarkText, selected && styles.landmarkTextSelected]}>{item.label}</Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
-                );
-              })}
-              {query !== '' && !LANDMARKS.some((item) => item.label.toLowerCase().includes(query)) && (
-                <Text style={styles.noteText}>No supported location matches &quot;{form.locationQuery.trim()}&quot;.</Text>
-              )}
-
-              {landmark && (
-                <View style={styles.locationConfirm}>
-                  <MaterialIcons name="location-on" size={22} color={colors.maroon} />
-                  <View style={styles.flex}>
-                    <Text style={styles.locationConfirmTitle}>{landmark.label}</Text>
-                    <Text style={styles.noteText}>
-                      Pin: {landmark.latitude.toFixed(4)}, {landmark.longitude.toFixed(4)}
-                    </Text>
-                  </View>
-                </View>
-              )}
-              <FieldError message={errors.location} />
-
-              <Text style={styles.smallLabel}>Exact Meeting Spot Note</Text>
+              <LocationPicker
+                landmarkId={form.landmarkId}
+                query={form.locationQuery}
+                onQueryChange={(locationQuery) => setForm((current) => ({ ...current, locationQuery }))}
+                onSelect={(landmarkId) => update({ landmarkId })}
+                error={errors.location}
+              />
+              <Text style={partStyles.smallLabel}>Exact Meeting Spot Note</Text>
               <TextInput
                 style={[styles.input, styles.smallInput, errors.locationDetails ? styles.inputError : null]}
                 accessibilityLabel="Exact meeting spot note"
@@ -574,17 +582,17 @@ export default function CreateEventScreen() {
             {/* Capacity */}
             <Card>
               <View style={styles.rowBetween}>
-                <View style={[styles.flex, styles.shrinkable]}>
-                  <View style={styles.iconLabel}>
+                <View style={[partStyles.flex, partStyles.shrinkable]}>
+                  <View style={partStyles.iconLabel}>
                     <MaterialIcons name="group-add" size={18} color={colors.maroon} />
                     <Text style={styles.cardTitle}>Capacity & Limit</Text>
                   </View>
-                  <Text style={styles.noteText}>Keep it intimate or open the gate</Text>
+                  <Text style={partStyles.noteText}>Keep it intimate or open the gate</Text>
                 </View>
                 <View style={styles.capacityStepper}>
                   <RoundButton icon="remove" label="Decrease capacity" onPress={() => stepCapacity(-1)} disabled={form.unlimited} />
                   <TextInput
-                    style={[styles.capacityInput, form.unlimited && styles.disabled]}
+                    style={[styles.capacityInput, form.unlimited && partStyles.disabled]}
                     accessibilityLabel="Capacity"
                     keyboardType="number-pad"
                     maxLength={3}
@@ -595,7 +603,7 @@ export default function CreateEventScreen() {
                   <RoundButton icon="add" label="Increase capacity" onPress={() => stepCapacity(1)} disabled={form.unlimited} />
                 </View>
               </View>
-              <View style={styles.wrapRow}>
+              <View style={partStyles.wrapRow}>
                 <Chip label="Unlimited spots" selected={form.unlimited} onPress={() => update({ unlimited: !form.unlimited })} />
               </View>
               <FieldError message={errors.capacity} />
@@ -606,7 +614,7 @@ export default function CreateEventScreen() {
               <CardTitle icon="lock-open" color={colors.orange}>
                 Privacy & Campus Visibility
               </CardTitle>
-              <Text style={styles.noteText}>Choose whether this event is open to everyone or only to people you invite.</Text>
+              <Text style={partStyles.noteText}>Control who can discover and RSVP to this event.</Text>
               <View style={styles.segment}>
                 <Pressable
                   accessibilityRole="button"
@@ -628,15 +636,18 @@ export default function CreateEventScreen() {
 
               {form.visibility === 'public' ? (
                 <View style={styles.infoBox}>
-                  <MaterialIcons name="travel-explore" size={20} color={colors.maroon} />
-                  <Text style={styles.infoText}>Public events can be seen by all Rally VT users.</Text>
+                  <MaterialIcons name="travel-explore" size={20} color={colors.maroon} style={styles.infoIcon} />
+                  <View style={partStyles.flex}>
+                    <Text style={styles.infoTitle}>Broad Campus Reach</Text>
+                    <Text style={partStyles.noteText}>Shows up on the campus map and in the event list for every Hokie on Rally VT.</Text>
+                  </View>
                 </View>
               ) : (
                 <View style={styles.inviteSection}>
-                  <Text style={styles.smallLabel}>Invite Hokies via @vt.edu email or PID</Text>
+                  <Text style={partStyles.smallLabel}>Invite Hokies via @vt.edu email or PID</Text>
                   <View style={styles.inviteInputRow}>
                     <TextInput
-                      style={[styles.input, styles.smallInput, styles.flex]}
+                      style={[styles.input, styles.smallInput, partStyles.flex]}
                       accessibilityLabel="Invitee email or PID"
                       placeholder="e.g., student@vt.edu"
                       placeholderTextColor={ui.textMuted}
@@ -655,12 +666,12 @@ export default function CreateEventScreen() {
                     </Pressable>
                   </View>
                   <FieldError message={inviteError} />
-                  <Text style={styles.noteText}>Everyone you invite needs a Rally VT account. Invite-only events are saved with this guest list.</Text>
+                  <Text style={partStyles.noteText}>Everyone you invite needs a Rally VT account. Invite-only events are saved with this guest list.</Text>
 
                   {form.invites.length > 0 && (
                     <View style={styles.inviteList}>
-                      <Text style={styles.smallLabel}>Invited Hokies ({form.invites.length} added)</Text>
-                      <View style={styles.wrapRow}>
+                      <Text style={partStyles.smallLabel}>Invited Hokies ({form.invites.length} added)</Text>
+                      <View style={partStyles.wrapRow}>
                         {form.invites.map((email) => {
                           const unknown = unknownInvites.includes(email);
                           return (
@@ -685,7 +696,7 @@ export default function CreateEventScreen() {
               )}
             </Card>
 
-            {/* Description */}
+            {/* Description + what to bring */}
             <Card>
               <CardTitle icon="description" color={colors.maroon}>
                 Description & Details
@@ -701,12 +712,33 @@ export default function CreateEventScreen() {
                 onChangeText={(description) => update({ description })}
               />
               <FieldError message={errors.description} />
+
+              <View style={partStyles.iconLabel}>
+                <MaterialIcons name="backpack" size={16} color={colors.orange} />
+                <Text style={partStyles.sectionLabel}>Recommended to Bring:</Text>
+              </View>
+              <View style={styles.bringRow}>
+                {BRING_OPTIONS.map((option) => {
+                  const selected = form.bring.includes(option.key);
+                  return (
+                    <Pressable
+                      key={option.key}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: selected }}
+                      onPress={() => toggleBring(option.key)}
+                      style={[styles.bringItem, selected && styles.bringItemSelected]}>
+                      <MaterialIcons name={selected ? 'check-box' : 'check-box-outline-blank'} size={16} color={selected ? colors.maroon : ui.textMuted} />
+                      <Text style={[styles.bringText, selected && styles.bringTextSelected]}>{option.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </Card>
 
             <View style={styles.utProsim}>
               <MaterialIcons name="favorite" size={20} color={colors.maroon} />
               <Text style={styles.utProsimText}>
-                Organized under <Text style={styles.noteStrong}>Ut Prosim</Text> (That I May Serve). Please keep campus public gatherings welcoming and respectful.
+                Organized under <Text style={partStyles.noteStrong}>Ut Prosim</Text> (That I May Serve). Please keep campus public gatherings welcoming and respectful.
               </Text>
             </View>
           </View>
@@ -737,6 +769,16 @@ export default function CreateEventScreen() {
                 </>
               )}
             </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save as draft and exit"
+              accessibilityHint="Keeps this form in memory until the app is closed"
+              disabled={submitting}
+              onPress={saveDraftAndExit}
+              style={styles.draftButton}>
+              <Text style={styles.draftButtonText}>Save as Draft & Exit</Text>
+            </Pressable>
+            <Text style={styles.draftCaption}>Drafts are kept on this device only until you close the app.</Text>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -744,38 +786,29 @@ export default function CreateEventScreen() {
   );
 }
 
-const shadow = '0px 1px 3px rgba(30, 41, 59, 0.08)';
-
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  shrinkable: { minWidth: 0 },
   screen: { flex: 1, backgroundColor: colors.background },
   scrollContent: { padding: 16, paddingBottom: 24 },
   // Phone-sized column, centered on wide (web) screens
-  page: { width: '100%', maxWidth: 480, alignSelf: 'center', gap: 12 },
+  page: { width: '100%', maxWidth: MAX_PAGE_WIDTH, alignSelf: 'center', gap: 12 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  iconLabel: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  wrapRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  disabled: { opacity: 0.4 },
 
+  strip: { marginHorizontal: -16, marginTop: -16, paddingHorizontal: 16, backgroundColor: ui.surfaceLow, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cancelButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingRight: 12 },
   cancelText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13, color: ui.textMuted },
+
+  draftBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, backgroundColor: ui.warnBackground },
+  draftText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, lineHeight: 15, color: ui.text },
+  draftDiscard: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: colors.maroon },
 
   headerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   headerIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.maroon, alignItems: 'center', justifyContent: 'center' },
   title: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 20, lineHeight: 26, color: ui.text },
   subtitle: { fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, lineHeight: 16, color: ui.textMuted, marginTop: 2 },
 
-  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, gap: 12, borderWidth: 1, borderColor: ui.border, boxShadow: shadow },
   cardTitle: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: ui.text },
-  sectionLabel: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: ui.textMuted },
-  smallLabel: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: ui.textMuted },
+  card: { backgroundColor: colors.card, borderRadius: 12, padding: 12, gap: 12, borderWidth: 1, borderColor: ui.border, boxShadow: shadow },
   counter: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 10, color: ui.textMuted },
-  noteText: { fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, lineHeight: 16, color: ui.textMuted },
-  noteStrong: { fontFamily: 'PlusJakartaSans_700Bold', color: ui.text },
-  star: { color: colors.red },
-  durationRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  greenDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#005424' },
   errorText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: colors.red },
   maroonSmall: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 10, color: colors.maroon },
 
@@ -791,39 +824,37 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: ui.text,
   },
-  inputError: { borderColor: colors.red },
   smallInput: { fontSize: 12 },
+  inputError: { borderColor: colors.red },
   multiline: { minHeight: 96, textAlignVertical: 'top', lineHeight: 16 },
-
   chipScroller: { gap: 6, paddingVertical: 2, paddingRight: 16 },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 12, borderRadius: 999, backgroundColor: ui.surfaceSubtle },
-  chipSelected: { backgroundColor: colors.maroon },
-  chipText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: ui.textMuted },
-  chipTextSelected: { color: colors.white, fontFamily: 'PlusJakartaSans_700Bold' },
+
+  liveBox: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 8, borderRadius: 12, backgroundColor: 'rgba(255, 219, 200, 0.3)' },
+  liveIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: colors.orange, alignItems: 'center', justifyContent: 'center' },
+  liveTitle: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: '#321300' },
+  liveSubtitle: { fontFamily: 'PlusJakartaSans_400Regular', fontSize: 11, lineHeight: 15, color: '#743500' },
 
   dateChipRow: { flexDirection: 'row', gap: 6 },
   dateChip: { flex: 1, minHeight: 40, flexDirection: 'row', gap: 3, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: ui.surfaceSubtle },
   dateChipSelected: { backgroundColor: colors.maroon },
   dateChipText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: ui.text },
-  dateStepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: ui.surfaceMuted, borderRadius: 12, padding: 4 },
-  dateText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: ui.text },
-  roundButton: { width: 36, height: 36, borderRadius: 10, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center', boxShadow: shadow },
+  dateChipTextSelected: { color: colors.white, fontFamily: 'PlusJakartaSans_700Bold' },
+  dateSummary: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: ui.surfaceMuted, borderRadius: 12, paddingHorizontal: 12, minHeight: 40 },
+  dateText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 13, color: ui.text },
   timeRow: { flexDirection: 'row', gap: 8 },
   timeColumn: { flex: 1, gap: 4 },
   timeBox: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: ui.surfaceMuted, borderRadius: 12, padding: 4 },
   timeValue: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   timeText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13, color: ui.text },
-
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: ui.surfaceMuted },
-  searchInput: { flex: 1, minHeight: 44, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 14, color: ui.text },
-  landmarkGroup: { gap: 6 },
-  groupLabel: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 10, letterSpacing: 1, color: ui.textMuted, textTransform: 'uppercase' },
-  landmarkPill: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 10, borderRadius: 8, backgroundColor: ui.surfaceSubtle },
-  landmarkPillSelected: { backgroundColor: ui.primaryFixed },
-  landmarkText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: ui.textMuted },
-  landmarkTextSelected: { fontFamily: 'PlusJakartaSans_700Bold', color: colors.maroonDark },
-  locationConfirm: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, backgroundColor: colors.maroonTint, borderWidth: 1, borderColor: ui.primaryFixed },
-  locationConfirmTitle: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 13, color: colors.maroonDark },
+  durationRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  durationLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
+  greenDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: ui.success },
+  recurringButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingLeft: 8 },
+  recurringText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 11, color: colors.orange },
+  soonBadge: { backgroundColor: ui.secondaryFixed, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
+  soonText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 8, letterSpacing: 0.5, color: '#743500' },
+  recurringNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 12, backgroundColor: ui.warnBackground },
+  recurringNoteText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, lineHeight: 15, color: ui.text },
 
   capacityStepper: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: ui.surfaceSubtle, borderRadius: 12, padding: 4 },
   capacityInput: { width: 40, height: 36, padding: 0, textAlign: 'center', fontFamily: 'PlusJakartaSans_700Bold', fontSize: 16, color: colors.maroon },
@@ -832,29 +863,39 @@ const styles = StyleSheet.create({
   segmentButton: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 6, borderRadius: 8 },
   segmentSelected: { backgroundColor: colors.card, boxShadow: shadow },
   segmentText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: ui.textMuted, textAlign: 'center', flexShrink: 1 },
-  infoBox: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12, backgroundColor: colors.maroonTint },
-  infoText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: ui.text },
+  infoBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 10, borderRadius: 12, backgroundColor: ui.surfaceLow },
+  infoIcon: { marginTop: 2 },
+  infoTitle: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: ui.text },
   inviteSection: { gap: 8 },
   inviteInputRow: { flexDirection: 'row', gap: 8 },
   addButton: { minWidth: 72, minHeight: 48, borderRadius: 12, backgroundColor: colors.orange, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   addButtonText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: colors.white },
   inviteList: { gap: 6 },
   inviteChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: ui.secondaryFixed },
-  inviteChipUnknown: { backgroundColor: '#FDECEA', borderWidth: 1, borderColor: colors.red },
+  inviteChipUnknown: { backgroundColor: ui.errorBackground, borderWidth: 1, borderColor: colors.red },
   inviteChipText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 11, color: colors.maroonDark },
+
+  bringRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  bringItem: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 8, borderRadius: 8, backgroundColor: ui.surfaceSubtle },
+  bringItemSelected: { backgroundColor: ui.surfaceHigh },
+  bringText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: ui.textMuted },
+  bringTextSelected: { fontFamily: 'PlusJakartaSans_700Bold', color: colors.maroon },
 
   utProsim: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12, backgroundColor: colors.maroonTint },
   utProsimText: { flex: 1, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, lineHeight: 16, color: ui.text },
 
-  bottomBar: { backgroundColor: colors.background, borderTopWidth: 1, borderTopColor: ui.border, paddingHorizontal: 16, paddingVertical: 8 },
-  bottomInner: { width: '100%', maxWidth: 480, alignSelf: 'center', gap: 8 },
+  bottomBar: { backgroundColor: colors.background, borderTopWidth: 1, borderTopColor: ui.border, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 4 },
+  bottomInner: { width: '100%', maxWidth: MAX_PAGE_WIDTH, alignSelf: 'center', gap: 6 },
   banner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 12 },
-  bannerError: { backgroundColor: '#FDECEA' },
+  bannerError: { backgroundColor: ui.errorBackground },
   bannerWarn: { backgroundColor: ui.warnBackground },
   bannerText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, lineHeight: 16, color: ui.text },
   publishButton: { minHeight: 48, borderRadius: 12, backgroundColor: colors.maroonDark, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, boxShadow: '0px 4px 12px rgba(103, 2, 43, 0.25)' },
   publishButtonBusy: { opacity: 0.8 },
   publishText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: colors.white },
+  draftButton: { minHeight: 32, alignItems: 'center', justifyContent: 'center' },
+  draftButtonText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, color: ui.textMuted },
+  draftCaption: { fontFamily: 'PlusJakartaSans_400Regular', fontSize: 10, color: ui.textMuted, textAlign: 'center' },
 
   successCard: { alignItems: 'center', paddingVertical: 24 },
   successTitle: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 22, color: ui.text },

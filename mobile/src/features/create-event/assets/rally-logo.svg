@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 50" width="160" height="50" fill="none">
+  <!-- Rally VT Logo: Athletic banner flag / rally flame with modern typography -->
+  <rect width="160" height="50" rx="10" fill="transparent"/>
+  <g transform="translate(6, 7)">
+    <!-- Flag / Torch Rally Icon in Maroon & Burnt Orange -->
+    <path d="M6 34V6" stroke="#861F41" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M8 8C14 5 18 11 24 8V22C18 25 14 19 8 22V8Z" fill="#E87722"/>
+    <circle cx="25" cy="8" r="3.5" fill="#861F41"/>
+    <path d="M12 11C15 9.5 17.5 12.5 21 11" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round"/>
+  </g>
+  <text x="44" y="27" font-family="Plus Jakarta Sans, sans-serif" font-weight="900" font-size="20" fill="#861F41" letter-spacing="-0.5">RALLY</text>
+  <rect x="114" y="13" width="34" height="20" rx="5" fill="#E87722"/>
+  <text x="131" y="27.5" font-family="Plus Jakarta Sans, sans-serif" font-weight="800" font-size="12" fill="#FFFFFF" text-anchor="middle" letter-spacing="0.5">VT</text>
+</svg>
