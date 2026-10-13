@@ -1,4 +1,5 @@
 import * as Device from 'expo-device';
+import { Link } from 'expo-router';
 import { Platform, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -38,6 +39,11 @@ export default function HomeScreen() {
             Welcome to&nbsp;Expo
           </ThemedText>
         </ThemedView>
+
+        {/* TEMPORARY: way into the events screens until the real home page exists */}
+        <Link href="/events" style={styles.eventsLink}>
+          Go to Events →
+        </Link>
 
         <ThemedText type="code" style={styles.code}>
           get started
@@ -87,6 +93,16 @@ const styles = StyleSheet.create({
   },
   code: {
     textTransform: 'uppercase',
+  },
+  eventsLink: {
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: '#861f41',
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
   },
   stepContainer: {
     gap: Spacing.three,
