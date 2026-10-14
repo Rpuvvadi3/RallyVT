@@ -18,6 +18,7 @@ CREATE TABLE events (
   starts_at        timestamptz NOT NULL,
   ends_at          timestamptz,
   rsvp_deadline    timestamptz,                    -- NULL = can RSVP until it starts
+  cancel_deadline  timestamptz,                    -- set by the host; NULL = can cancel until it starts
 
   location_name    text NOT NULL,                  -- "McComas Hall Outdoor Courts"
   location_details text,                           -- "Court #3, south fence"
@@ -34,24 +35,24 @@ CREATE TABLE events (
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz NOT NULL DEFAULT now(),
 
-  CHECK (ends_at IS NULL OR ends_at > starts_at)
+  CHECK (ends_at IS NULL OR ends_at > starts_at),
+  CHECK (cancel_deadline IS NULL OR cancel_deadline <= starts_at)
 );
 
 CREATE INDEX events_starts_at_idx ON events (starts_at);
 CREATE INDEX events_location_idx  ON events USING GIST (location);
 CREATE INDEX events_host_idx      ON events (host_id);
 
--- One row per person who RSVP'd. Cancelling an RSVP = deleting the row.
--- 'going' takes a spot (counts toward capacity); 'maybe' ("Interested") does not.
+-- One row per person going (RSVP is yes/no; "interested" = saving the event, see event_saves).
+-- There is no separate check-in: going to an event that happened = attended it.
+-- Cancelling an RSVP = deleting the row. Rows for ended events are attendance history:
+-- the API must not delete them once the event is over.
 CREATE TABLE event_rsvps (
   event_id       uuid NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   user_id        uuid NOT NULL REFERENCES users(id)  ON DELETE CASCADE,
-  status         text NOT NULL DEFAULT 'going' CHECK (status IN ('going', 'maybe')),
-  checked_in_at  timestamptz,                      -- set when they tap "I'm Here"
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (event_id, user_id),                 -- can't RSVP twice
-  CHECK (checked_in_at IS NULL OR status = 'going')
+  PRIMARY KEY (event_id, user_id)                  -- can't RSVP twice
 );
 
 CREATE INDEX event_rsvps_user_idx ON event_rsvps (user_id);  -- "My Events"
@@ -66,7 +67,7 @@ CREATE TABLE event_invites (
 
 CREATE INDEX event_invites_user_idx ON event_invites (user_id);
 
--- Bookmarked events ("Saved" tab).
+-- Bookmarked events ("Saved" tab). Count per event = how many people are interested (shown to the host).
 CREATE TABLE event_saves (
   event_id    uuid NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   user_id     uuid NOT NULL REFERENCES users(id)  ON DELETE CASCADE,

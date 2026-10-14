@@ -33,7 +33,13 @@
           "imageWidth": 76
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Rally VT uses your location to show how far campus events are and center the map on you."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
