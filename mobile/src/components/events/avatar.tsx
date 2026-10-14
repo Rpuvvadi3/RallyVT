@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { fonts, rally } from '@/constants/event-theme';
+import { resolveImageUrl } from '@/lib/api';
 import { initials } from '@/lib/events/format';
 import type { Person } from '@/lib/events/types';
 
@@ -29,8 +30,9 @@ export function Avatar({ name, photoUrl, size = 32, ring, colorIndex = 0 }: Avat
     borderWidth: ring ? 2 : 0,
     borderColor: ring,
   };
-  if (photoUrl) {
-    return <Image source={{ uri: photoUrl }} style={[frame, { backgroundColor: palette.bg }]} contentFit="cover" />;
+  const uri = resolveImageUrl(photoUrl);
+  if (uri) {
+    return <Image source={{ uri }} style={[frame, { backgroundColor: palette.bg }]} contentFit="cover" />;
   }
   return (
     <View style={[frame, styles.initialsBox, { backgroundColor: palette.bg }]}>

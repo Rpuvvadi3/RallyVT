@@ -1,7 +1,7 @@
 // Form state, validation and the request payload for Event Creation.
 // The server (server/src/events/validate.js) re-checks everything here and is the source of truth.
 
-import { findLandmark } from './landmarks';
+import { findLandmark, LANDMARKS } from './landmarks';
 
 export const TITLE_MAX = 60;
 export const DESCRIPTION_MAX = 1000;
@@ -50,7 +50,7 @@ export const BRING_OPTIONS: BringOption[] = [
 ];
 
 // ---- Form state ----
-export type DateChip = 'today' | 'tomorrow' | 'weekend' | 'custom';
+export type DateChip = 'today' | 'tomorrow' | 'custom';
 export type Visibility = 'public' | 'invite_only';
 
 // The schedule fields that "Happening Right Now" overwrites (kept so switching it off restores them)
@@ -80,6 +80,7 @@ export interface FormState {
   bring: string[]; // BringOption keys
   liveNow: boolean; // "Happening Right Now": start = the moment of publishing
   savedSchedule: Schedule | null;
+  extraTags: string[]; // tags this form has no control for (kept as-is when editing an existing event)
 }
 
 export type FormErrors = Partial<Record<'title' | 'category' | 'startsAt' | 'endsAt' | 'location' | 'locationDetails' | 'capacity' | 'invites' | 'description', string>>;
@@ -95,13 +96,6 @@ export function startOfDay(date: Date): Date {
 
 export function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-
-// This Saturday (or today when it is already Saturday/Sunday)
-export function nextWeekend(today: Date): Date {
-  const day = today.getDay(); // 0 = Sunday
-  if (day === 0 || day === 6) return startOfDay(today);
-  return addDays(today, 6 - day);
 }
 
 function atMinutes(date: Date, minutes: number): Date {
@@ -168,6 +162,69 @@ export function initialForm(now: Date = new Date()): FormState {
     bring: [],
     liveNow: false,
     savedSchedule: null,
+    extraTags: [],
+  };
+}
+
+// ---- Editing: an existing event (as GET /events/:id sends it) -> form state ----
+export interface EditableEvent {
+  title: string;
+  description: string | null;
+  category: DbCategory;
+  tags: string[];
+  startsAt: string;
+  endsAt: string | null;
+  locationName: string;
+  locationDetails: string | null;
+  latitude: number;
+  longitude: number;
+  capacity: number | null;
+  visibility: Visibility;
+}
+
+// The landmark this event was saved at: same name, or failing that the closest one within ~150 m
+function landmarkFor(event: EditableEvent): string | null {
+  const byName = LANDMARKS.find((landmark) => landmark.label === event.locationName);
+  if (byName) return byName.id;
+  let best: { id: string; meters: number } | null = null;
+  for (const landmark of LANDMARKS) {
+    const dLat = (landmark.latitude - event.latitude) * 111_000;
+    const dLng = (landmark.longitude - event.longitude) * 111_000 * Math.cos((event.latitude * Math.PI) / 180);
+    const meters = Math.hypot(dLat, dLng);
+    if (!best || meters < best.meters) best = { id: landmark.id, meters };
+  }
+  return best && best.meters <= 150 ? best.id : null;
+}
+
+export function formFromEvent(event: EditableEvent, now: Date = new Date()): FormState {
+  const start = new Date(event.startsAt);
+  const end = event.endsAt ? new Date(event.endsAt) : new Date(start.getTime() + 2 * 60 * 60 * 1000);
+  const date = startOfDay(start);
+  const startMin = start.getHours() * 60 + start.getMinutes();
+  // Most specific category first: "Tailgate" is social + the tailgate tag, so it must win over plain "Social"
+  const category =
+    CATEGORIES.find((option) => option.category === event.category && option.tags.length > 0 && option.tags.every((tag) => event.tags.includes(tag))) ??
+    CATEGORIES.find((option) => option.category === event.category && option.tags.length === 0);
+  const used = new Set(category?.tags ?? []);
+  const bring = BRING_OPTIONS.filter((option) => event.tags.includes(`bring-${option.key}`)).map((option) => option.key);
+  bring.forEach((key) => used.add(`bring-${key}`));
+  const today = startOfDay(now);
+  return {
+    ...initialForm(now),
+    title: event.title,
+    categoryKey: category?.key ?? null,
+    dateChip: isSameDay(date, today) ? 'today' : isSameDay(date, addDays(today, 1)) ? 'tomorrow' : 'custom',
+    date,
+    startMin,
+    endMin: end.getHours() * 60 + end.getMinutes(),
+    landmarkId: landmarkFor(event),
+    locationDetails: event.locationDetails ?? '',
+    unlimited: event.capacity == null,
+    capacityText: event.capacity == null ? '24' : String(event.capacity),
+    visibility: event.visibility,
+    description: event.description ?? '',
+    bring,
+    extraTags: event.tags.filter((tag) => !used.has(tag)),
   };
 }
 
@@ -321,7 +378,13 @@ export function buildPayload(form: FormState, id: string): EventPayload {
     title: form.title.trim(),
     description: form.description.trim() || null,
     category: category.category,
-    tags: [...category.tags, ...BRING_OPTIONS.filter((option) => form.bring.includes(option.key)).map((option) => `bring-${option.key}`)],
+    tags: [
+      ...new Set([
+        ...category.tags,
+        ...BRING_OPTIONS.filter((option) => form.bring.includes(option.key)).map((option) => `bring-${option.key}`),
+        ...form.extraTags,
+      ]),
+    ].slice(0, 10),
     startsAt: startsAt.toISOString(),
     endsAt: endsAt.toISOString(),
     locationName: landmark.label,

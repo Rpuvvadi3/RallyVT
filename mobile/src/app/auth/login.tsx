@@ -82,7 +82,7 @@ export default function LoginScreen() {
         <View>
           <FieldLabel label="Virginia Tech Email or PID" required />
           <InputShell focused={focused === 'id'}>
-            <MaterialIcons name="alternate-email" size={20} color={ac.foregroundMuted} style={{ marginLeft: 14 }} />
+            <MaterialIcons name="mail-outline" size={20} color={ac.foregroundMuted} style={{ marginLeft: 14 }} />
             <TextInput
               value={identifier}
               onChangeText={(v) => {
@@ -127,8 +127,6 @@ export default function LoginScreen() {
               onFocus={() => setFocused('password')}
               onBlur={() => setFocused(null)}
               onSubmitEditing={submit}
-              placeholder="••••••••••••"
-              placeholderTextColor={ac.foregroundMuted}
               secureTextEntry={!showPassword}
               autoCapitalize="none"
               autoCorrect={false}

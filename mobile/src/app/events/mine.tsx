@@ -2,7 +2,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AttendeesSheet } from '@/components/events/attendees-sheet';
 import { AvatarStack } from '@/components/events/avatar';
@@ -11,13 +11,14 @@ import { EventCover } from '@/components/events/event-cover';
 import { IconButton } from '@/components/events/icon-button';
 import { LiveDot } from '@/components/events/live-dot';
 import { byStart, EventRow, HostRow, InviteTag, openEvent } from '@/components/events/my-event-rows';
+import { LoadState, useRefreshOnFocus } from '@/components/events/load-state';
 import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { CATEGORY_META, clockParts, dayLabel, isLive, isPast, timeUntil, walkMinutes } from '@/lib/events/format';
 import { useHostActions } from '@/lib/events/host-actions';
 import { openDirections } from '@/lib/events/links';
-import { isMine } from '@/lib/events/mock-data';
+import { isMine } from '@/lib/events/is-mine';
 import { useNow } from '@/lib/events/use-now';
 import type { RallyEvent } from '@/lib/events/types';
 
@@ -26,7 +27,8 @@ const TABS: Tab[] = ['upcoming', 'invites', 'saved', 'hosting'];
 
 // My Events: what's coming up. Everything that's over lives on the History page.
 export default function MyEventsScreen() {
-  const { events, showToast } = useEvents();
+  const { events, showToast, status, refreshing, refresh } = useEvents();
+  useRefreshOnFocus();
   const { openCreate } = useHostActions();
   const params = useLocalSearchParams<{ tab?: string }>();
   const [tab, setTab] = useState<Tab>(TABS.includes(params.tab as Tab) ? (params.tab as Tab) : 'upcoming');
@@ -42,13 +44,18 @@ export default function MyEventsScreen() {
   const going = notMine.filter((e) => e.isGoing).sort(byStart);
   const saved = notMine.filter((e) => e.isSaved && e.status === 'active').sort(byStart);
   const hosting = events.filter((e) => isMine(e) && e.status === 'active' && !isPast(e, now)).sort(byStart);
-  const next = going.find((e) => e.status === 'active');
-  const rest = going.filter((e) => e.id !== next?.id);
+  // Upcoming = your whole schedule: what you RSVP'd to plus what you're hosting (you'll be at both)
+  const schedule = [...going, ...hosting].sort(byStart);
+  const next = schedule.find((e) => e.status === 'active');
+  const rest = schedule.filter((e) => e.id !== next?.id);
 
   return (
     <View style={styles.screen}>
       <TopBar title="My Events" />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => refresh()} tintColor={rally.primaryContainer} />}>
         <View style={styles.headerRow}>
           <Text style={styles.headline}>Registered Events</Text>
           <View style={styles.headerBtns}>
@@ -72,13 +79,15 @@ export default function MyEventsScreen() {
         </View>
 
         <View style={styles.tabs}>
-          <TabButton label="Upcoming" count={going.length} active={tab === 'upcoming'} onPress={() => setTab('upcoming')} />
+          <TabButton label="Upcoming" count={schedule.length} active={tab === 'upcoming'} onPress={() => setTab('upcoming')} />
           <TabButton label="Invites" count={invitations.length} highlight active={tab === 'invites'} onPress={() => setTab('invites')} />
           <TabButton label="Saved" count={saved.length} active={tab === 'saved'} onPress={() => setTab('saved')} />
           <TabButton label="Hosting" count={hosting.length} active={tab === 'hosting'} onPress={() => setTab('hosting')} />
         </View>
 
-        {tab === 'invites' &&
+        <LoadState />
+
+        {status === 'ready' && tab === 'invites' &&
           (invitations.length ? (
             <View style={styles.list}>
               {invitations.map((e) => (
@@ -89,7 +98,7 @@ export default function MyEventsScreen() {
             <EmptyState icon="mail-outline" text="No invitations right now. When someone invites you to a private rally, it shows up here." />
           ))}
 
-        {tab === 'upcoming' && (
+        {status === 'ready' && tab === 'upcoming' && (
           <>
             {invitations.length > 0 && (
               <Pressable style={styles.inviteNudge} onPress={() => setTab('invites')} accessibilityRole="button">
@@ -103,17 +112,15 @@ export default function MyEventsScreen() {
             {next && <NextEventCard event={next} onShowAttendees={() => setAttendeesFor(next)} />}
             {rest.length > 0 && <Text style={[styles.headline, styles.sectionTitle]}>Coming Up</Text>}
             <View style={styles.list}>
-              {rest.map((e) => (
-                <EventRow key={e.id} event={e} />
-              ))}
+              {rest.map((e) => (isMine(e) ? <HostRow key={e.id} event={e} showHostingTag /> : <EventRow key={e.id} event={e} />))}
             </View>
-            {!going.length && (
-              <EmptyState icon="event-available" text="You haven't RSVP'd to anything yet. Find something on the Events tab!" />
+            {!schedule.length && (
+              <EmptyState icon="event-available" text="Nothing coming up yet. RSVP to something on the Events tab, or host your own rally!" />
             )}
           </>
         )}
 
-        {tab === 'saved' &&
+        {status === 'ready' && tab === 'saved' &&
           (saved.length ? (
             <View style={styles.list}>
               {saved.map((e) => (
@@ -124,7 +131,7 @@ export default function MyEventsScreen() {
             <EmptyState icon="bookmark-border" text="Tap the bookmark on any event to save it for later." />
           ))}
 
-        {tab === 'hosting' && (
+        {status === 'ready' && tab === 'hosting' && (
           <>
             <Pressable style={styles.createCard} onPress={openCreate} accessibilityRole="button">
               <View style={styles.createIcon}>
@@ -182,6 +189,8 @@ function TabButton({
 
 function NextEventCard({ event, onShowAttendees }: { event: RallyEvent; onShowAttendees: () => void }) {
   const { showToast, cancel, origin, originIsUser } = useEvents();
+  const { openEdit } = useHostActions();
+  const hosting = isMine(event);
   const live = isLive(event);
   const meta = CATEGORY_META[event.category];
   const { time } = clockParts(event.startsAt);
@@ -227,13 +236,19 @@ function NextEventCard({ event, onShowAttendees }: { event: RallyEvent; onShowAt
             <View style={styles.goingRow}>
               {invite && <InviteTag />}
               <View style={styles.statusPill}>
-                <MaterialIcons name="check-circle" size={13} color={rally.secondary} />
-                <Text style={styles.statusPillText}>You&apos;re Going</Text>
+                <MaterialIcons name={hosting ? 'star' : 'check-circle'} size={13} color={rally.secondary} />
+                <Text style={styles.statusPillText}>{hosting ? "You're Hosting" : "You're Going"}</Text>
               </View>
-              {!live && (
-                <Pressable onPress={() => cancel(event.id)} hitSlop={8} accessibilityRole="button">
-                  <Text style={styles.cancelLink}>Cancel RSVP</Text>
+              {hosting ? (
+                <Pressable onPress={() => openEdit(event.id)} hitSlop={8} accessibilityRole="button">
+                  <Text style={styles.cancelLink}>Edit</Text>
                 </Pressable>
+              ) : (
+                !live && (
+                  <Pressable onPress={() => cancel(event.id)} hitSlop={8} accessibilityRole="button">
+                    <Text style={styles.cancelLink}>Cancel RSVP</Text>
+                  </Pressable>
+                )
               )}
             </View>
           </View>
@@ -356,7 +371,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
-    backgroundColor: 'rgba(254,248,246,0.92)',
+    backgroundColor: 'rgba(248,249,250,0.92)',
   },
   thumbDay: { fontFamily: fonts.bold, fontSize: 9, color: rally.primary, textTransform: 'uppercase' },
   thumbTime: { fontFamily: fonts.extraBold, fontSize: 13, color: rally.onSurface },

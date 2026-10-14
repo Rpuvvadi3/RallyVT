@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { fonts, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { CATEGORY_META, rsvpClosed, spotsLeft } from '@/lib/events/format';
-import { isMine } from '@/lib/events/mock-data';
+import { isMine } from '@/lib/events/is-mine';
 import type { RallyEvent } from '@/lib/events/types';
 
 import { LiveDot } from './live-dot';

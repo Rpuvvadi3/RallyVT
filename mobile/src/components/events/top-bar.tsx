@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
-import { useEvents } from '@/lib/events/events-store';
+import { useOptionalEvents } from '@/lib/events/events-store';
 
 import { IconButton } from './icon-button';
 
@@ -17,7 +17,8 @@ type TopBarProps = {
 // App header from the wireframes: wordmark, page title, notifications, profile
 export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
   const insets = useSafeAreaInsets();
-  const { showToast } = useEvents();
+  // Also used outside the events screens (Create Event), where there's no events store to show a toast
+  const showToast = useOptionalEvents()?.showToast;
 
   return (
     <View style={[styles.bar, { paddingTop: insets.top }]}>
@@ -46,7 +47,7 @@ export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
           <IconButton
             icon="notifications-none"
             label="Notifications"
-            onPress={() => showToast('Notifications are coming soon')}
+            onPress={() => showToast?.('Notifications are coming soon')}
             style={styles.iconBtn}>
             <View style={styles.badgeDot} />
           </IconButton>

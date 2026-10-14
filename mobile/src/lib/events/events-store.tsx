@@ -1,8 +1,12 @@
 import * as Location from 'expo-location';
+import { router } from 'expo-router';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Dialog, type DialogOptions } from '@/components/events/dialog';
+import { ShareSheetHost } from '@/components/events/share-sheet';
 import { Toast } from '@/components/events/toast';
+import { ApiError, apiJson } from '@/lib/api';
+import { clearSession } from '@/lib/auth/session';
 
 import {
   cancelDeadline,
@@ -15,20 +19,31 @@ import {
   spotsLeft,
   type Coords,
 } from './format';
-import { isMine, mockAttendees, MOCK_EVENTS } from './mock-data';
+import { isMine } from './is-mine';
 import type { Person, RallyEvent } from './types';
 
 // If the user is farther than this from campus, distances are measured from the Drillfield instead
 const ON_CAMPUS_MILES = 5;
 
+type LoadStatus = 'loading' | 'ready' | 'error';
+
 type EventsContextValue = {
   events: RallyEvent[];
-  join: (id: string) => void;
-  cancel: (id: string) => void;
-  toggleSave: (id: string) => void;
+  status: LoadStatus; // first load of the events list
+  loadError: string | null;
+  refreshing: boolean; // pull-to-refresh in progress
+  refresh: (opts?: { silent?: boolean }) => Promise<void>;
+  // Ask for a quiet reload, e.g. when a screen comes back into view. Stable between renders, so it's
+  // safe to call from focus effects: requestRefresh((n) => n + 1)
+  requestRefresh: (update: (n: number) => number) => void;
+  ensureEvent: (id: string) => Promise<void>; // fetch one event that isn't in the list yet
+  join: (id: string) => Promise<void>;
+  cancel: (id: string) => Promise<void>;
+  toggleSave: (id: string) => Promise<void>;
   loadAttendees: (id: string) => Promise<Person[]>;
-  acceptInvite: (id: string) => void;
+  acceptInvite: (id: string) => Promise<void>;
   declineInvite: (id: string) => Promise<void>;
+  deleteEvent: (id: string) => Promise<boolean>; // host only; asks "are you sure?" first. true once deleted
   showToast: (message: string) => void;
   // Where distances are measured from, and whether that's the user's real location
   origin: Coords;
@@ -52,32 +67,74 @@ async function findLocation(): Promise<Coords | null> {
   }
 }
 
-// Holds the events list and the current user's RSVPs/saves so every events screen stays in sync.
-// TODO: when the API exists, load events from it and call it inside these actions.
+const fetchEvents = () => apiJson<{ events: RallyEvent[] }>('/events').then((r) => r.events);
+
+// Holds the events list (from GET /events) and the user's RSVPs/saves so every events screen stays in sync.
+// Every action calls the server and then swaps in the event the server sends back.
 export function EventsProvider({ children }: { children: ReactNode }) {
-  const [events, setEvents] = useState<RallyEvent[]>(MOCK_EVENTS);
+  const [events, setEvents] = useState<RallyEvent[]>([]);
+  const [status, setStatus] = useState<LoadStatus>('loading');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0); // bumped by screens when they come into view
   const [toast, setToast] = useState<{ message: string; key: number } | null>(null);
   const [dialog, setDialog] = useState<(DialogOptions & { resolve: (ok: boolean) => void }) | null>(null);
   const [userLocation, setUserLocation] = useState<Coords | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loading = useRef(false); // a GET /events is in flight
+  const busy = useRef(new Set<string>()); // events with an RSVP/save request in flight (stops double taps)
 
-  // Recenter button: ask again if needed, then remember where the user is
-  async function locateUser() {
-    const coords = await findLocation();
-    if (coords) setUserLocation(coords);
-    return coords;
-  }
-
-  // Look up the location once when the events screens open
+  // First load of the events list and the user's location
   useEffect(() => {
     let active = true;
+    loading.current = true;
+    fetchEvents()
+      .then((list) => {
+        if (!active) return;
+        setEvents(list);
+        setStatus('ready');
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) return handleLoggedOut();
+        setLoadError(err instanceof ApiError ? err.message : "Couldn't load events.");
+        setStatus('error');
+      })
+      .finally(() => {
+        loading.current = false;
+      });
     findLocation().then((coords) => {
       if (active && coords) setUserLocation(coords);
     });
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Quiet reload when a screen asks for one (requestRefresh), e.g. after creating an event elsewhere
+  useEffect(() => {
+    if (refreshTick === 0 || loading.current) return;
+    let active = true;
+    loading.current = true;
+    fetchEvents()
+      .then((list) => {
+        if (!active) return;
+        setEvents(list);
+        setStatus('ready');
+        setLoadError(null);
+      })
+      .catch((err) => {
+        if (active && err instanceof ApiError && err.status === 401) handleLoggedOut();
+      })
+      .finally(() => {
+        loading.current = false;
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshTick]);
 
   const originIsUser = userLocation != null && milesBetween(userLocation, DRILLFIELD) <= ON_CAMPUS_MILES;
   const origin = originIsUser && userLocation ? userLocation : DRILLFIELD;
@@ -97,29 +154,90 @@ export function EventsProvider({ children }: { children: ReactNode }) {
     setDialog(null);
   }
 
-  function update(id: string, change: (e: RallyEvent) => RallyEvent) {
-    setEvents((list) => list.map((e) => (e.id === id ? change(e) : e)));
+  // The login expired or was never there: forget it and go to log in
+  function handleLoggedOut() {
+    clearSession();
+    showToast('Please log in again.');
+    router.replace('/auth');
   }
 
-  // TODO: POST /events/:id/rsvp
-  function join(id: string) {
+  function handleError(err: unknown) {
+    if (err instanceof ApiError && err.status === 401) return handleLoggedOut();
+    showToast(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
+  }
+
+  // Swap in the server's copy of one event (or add it if it's new)
+  function upsert(event: RallyEvent) {
+    setEvents((list) => (list.some((e) => e.id === event.id) ? list.map((e) => (e.id === event.id ? event : e)) : [...list, event]));
+  }
+
+  // Reload the whole list. silent = no pull-to-refresh spinner (e.g. when a screen comes back into view)
+  async function refresh({ silent = false }: { silent?: boolean } = {}) {
+    if (loading.current) return;
+    loading.current = true;
+    if (!silent) setRefreshing(true);
+    try {
+      setEvents(await fetchEvents());
+      setStatus('ready');
+      setLoadError(null);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) handleLoggedOut();
+      else if (status !== 'ready') {
+        setLoadError(err instanceof ApiError ? err.message : "Couldn't load events.");
+        setStatus('error');
+      } else if (!silent) handleError(err);
+    } finally {
+      loading.current = false;
+      setRefreshing(false);
+    }
+  }
+
+  async function ensureEvent(id: string) {
+    if (events.some((e) => e.id === id)) return;
+    try {
+      upsert((await apiJson<{ event: RallyEvent }>(`/events/${id}`)).event);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return; // the screen shows "couldn't find"
+      handleError(err);
+    }
+  }
+
+  // Runs one RSVP/save request for an event, ignoring double taps while it's in flight
+  async function send(id: string, path: string, method: 'POST' | 'DELETE') {
+    if (busy.current.has(id)) return null;
+    busy.current.add(id);
+    try {
+      const { event } = await apiJson<{ event: RallyEvent | null }>(path, { method });
+      if (event) upsert(event);
+      return event;
+    } catch (err) {
+      handleError(err);
+      return null;
+    } finally {
+      busy.current.delete(id);
+    }
+  }
+
+  // POST /events/:id/rsvp (the server re-checks every rule; these early checks just answer faster)
+  async function join(id: string) {
     const event = events.find((e) => e.id === id);
     if (!event || event.isGoing || isPast(event) || isMine(event)) return;
     if (event.visibility === 'invite_only' && !event.isInvited) return;
     if (spotsLeft(event) === 0) return showToast('This rally is full.');
     if (rsvpClosed(event)) return showToast('RSVPs for this rally are closed.');
-    update(id, (e) => ({ ...e, isGoing: true, goingCount: e.goingCount + 1 }));
+    const updated = await send(id, `/events/${id}/rsvp`, 'POST');
+    if (!updated?.isGoing) return;
     ask({
       icon: 'celebration',
       title: "You're in!",
-      message: cancelWindowOpen(event)
-        ? `You can cancel until ${whenPhrase(cancelDeadline(event))}. After that, the host is counting on you to show up.`
-        : "The cancel window for this rally has already closed, so the host is counting on you to show up.",
+      message: cancelWindowOpen(updated)
+        ? `You can cancel until ${whenPhrase(cancelDeadline(updated))}. After that, the host is counting on you to show up.`
+        : 'The cancel window for this rally has already closed, so the host is counting on you to show up.',
       confirmLabel: 'Got it',
     });
   }
 
-  // TODO: DELETE /events/:id/rsvp (the server must refuse once the event has ended)
+  // DELETE /events/:id/rsvp (the server refuses once the event has ended)
   async function cancel(id: string) {
     const event = events.find((e) => e.id === id);
     if (!event || !event.isGoing || isPast(event)) return;
@@ -136,24 +254,24 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       destructive: true,
     });
     if (!ok) return;
-    update(id, (e) => ({ ...e, isGoing: false, goingCount: e.goingCount - 1 }));
-    showToast('RSVP cancelled. Spot freed up for fellow Hokies.');
+    const updated = await send(id, `/events/${id}/rsvp`, 'DELETE');
+    if (updated && !updated.isGoing) showToast('RSVP cancelled. Spot freed up for fellow Hokies.');
   }
 
-  // TODO: POST / DELETE /events/:id/save
-  function toggleSave(id: string) {
+  // POST / DELETE /events/:id/save
+  async function toggleSave(id: string) {
     const event = events.find((e) => e.id === id);
     if (!event || isPast(event)) return;
-    update(id, (e) => ({ ...e, isSaved: !e.isSaved, savedCount: e.savedCount + (e.isSaved ? -1 : 1) }));
-    showToast(event.isSaved ? 'Removed from Saved' : 'Saved to your rallies');
+    const updated = await send(id, `/events/${id}/save`, event.isSaved ? 'DELETE' : 'POST');
+    if (updated) showToast(updated.isSaved ? 'Saved to your rallies' : 'Removed from Saved');
   }
 
-  // Accepting an invite = RSVPing (same capacity / deadline rules). TODO: POST /events/:id/rsvp
-  function acceptInvite(id: string) {
-    join(id);
+  // Accepting an invite = RSVPing (same capacity / deadline rules)
+  async function acceptInvite(id: string) {
+    await join(id);
   }
 
-  // Declining removes the invite, so the event disappears for this user. TODO: DELETE /events/:id/invite
+  // POST /events/:id/invite/decline: the invite is removed, so the event disappears for this user
   async function declineInvite(id: string) {
     const event = events.find((e) => e.id === id);
     if (!event || !event.isInvited || event.isGoing) return;
@@ -166,35 +284,89 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       destructive: true,
     });
     if (!ok) return;
-    update(id, (e) => ({ ...e, isInvited: false }));
-    showToast('Invite declined.');
+    try {
+      await apiJson(`/events/${id}/invite/decline`, { method: 'POST' });
+      setEvents((list) => list.filter((e) => e.id !== id));
+      showToast('Invite declined.');
+    } catch (err) {
+      handleError(err);
+    }
   }
 
-  // TODO: GET /events/:id/attendees
-  async function loadAttendees(id: string) {
+  // DELETE /events/:id (host only). The server keeps it as a cancelled rally and notifies everyone going.
+  async function deleteEvent(id: string) {
     const event = events.find((e) => e.id === id);
-    return event ? mockAttendees(event) : [];
+    if (!event || !isMine(event) || isPast(event) || event.status === 'cancelled') return false;
+    const n = event.goingCount;
+    const ok = await ask({
+      icon: 'delete-outline',
+      title: 'Delete this rally?',
+      message:
+        n > 0
+          ? `${n} ${n === 1 ? 'person has' : 'people have'} signed up. ${n === 1 ? 'They' : 'Everyone'} will be notified that "${event.title}" was cancelled. This can't be undone.`
+          : `No one has signed up yet. "${event.title}" will be cancelled. This can't be undone.`,
+      confirmLabel: 'Yes, delete',
+      cancelLabel: 'Keep it',
+      destructive: true,
+    });
+    if (!ok || busy.current.has(id)) return false;
+    busy.current.add(id);
+    try {
+      const result = await apiJson<{ event: RallyEvent; notifiedCount: number }>(`/events/${id}`, { method: 'DELETE' });
+      upsert(result.event);
+      const told = result.notifiedCount;
+      showToast(told > 0 ? `Rally deleted. ${told} ${told === 1 ? 'person was' : 'people were'} notified.` : 'Rally deleted.');
+      return true;
+    } catch (err) {
+      handleError(err);
+      return false;
+    } finally {
+      busy.current.delete(id);
+    }
+  }
+
+  // GET /events/:id/attendees
+  async function loadAttendees(id: string) {
+    try {
+      return (await apiJson<{ attendees: Person[] }>(`/events/${id}/attendees`)).attendees;
+    } catch (err) {
+      handleError(err);
+      return [];
+    }
   }
 
   return (
     <EventsContext.Provider
       value={{
         events,
+        status,
+        loadError,
+        refreshing,
+        refresh,
+        requestRefresh: setRefreshTick,
+        ensureEvent,
         join,
         cancel,
         toggleSave,
         loadAttendees,
         acceptInvite,
         declineInvite,
+        deleteEvent,
         showToast,
         origin,
         originIsUser,
         userLocation,
-        locateUser,
+        locateUser: async () => {
+          const coords = await findLocation();
+          if (coords) setUserLocation(coords);
+          return coords;
+        },
       }}>
       {children}
       {toast && <Toast key={toast.key} message={toast.message} />}
       {dialog && <Dialog {...dialog} onClose={closeDialog} />}
+      <ShareSheetHost />
+
     </EventsContext.Provider>
   );
 }
@@ -203,6 +375,11 @@ export function useEvents() {
   const value = useContext(EventsContext);
   if (!value) throw new Error('useEvents must be used inside EventsProvider');
   return value;
+}
+
+// Same as useEvents, but returns null outside the events screens (e.g. the shared header on Create Event)
+export function useOptionalEvents() {
+  return useContext(EventsContext);
 }
 
 export function useEvent(id: string | undefined) {

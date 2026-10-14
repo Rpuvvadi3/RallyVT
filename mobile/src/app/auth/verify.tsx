@@ -92,7 +92,7 @@ export default function VerifyScreen() {
       }>
       <StepProgress
         step={2}
-        label="Verification Code"
+        label="Enter Code"
         right={
           <View style={styles.inline}>
             <MaterialIcons name="verified-user" size={14} color={ac.secondary} />

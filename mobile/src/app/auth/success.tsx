@@ -4,10 +4,12 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { AuthButton } from '@/components/auth/auth-button';
 import { AuthScreen } from '@/components/auth/auth-screen';
+import { StepProgress } from '@/components/auth/step-progress';
 import { ac, alpha, at, elevation, radius } from '@/constants/auth-theme';
 import { useSignup } from '@/lib/auth/signup-store';
 
-// 6. Account created: welcome card, then on to profile setup
+// Sign up step 4: account created and set up. Goes straight into the app; more profile details can be
+// added any time from the profile icon (Edit Profile).
 export default function SuccessScreen() {
   const { user } = useSignup();
   if (!user) return <Redirect href="/auth" />;
@@ -18,7 +20,7 @@ export default function SuccessScreen() {
     <AuthScreen
       footer={
         <View style={{ gap: 12 }}>
-          <AuthButton label="Continue to RallyVT" onPress={() => router.replace('/profile-setup')} />
+          <AuthButton label="Enter RallyVT" onPress={() => router.replace('/events')} />
           <View style={styles.chant}>
             <View style={[styles.dot, { width: 6, height: 6 }]} />
             <Text style={[at.labelMd, { color: ac.foregroundMuted }]}>Virginia Tech Hokies</Text>
@@ -27,6 +29,7 @@ export default function SuccessScreen() {
           </View>
         </View>
       }>
+      <StepProgress step={4} label="You're Set Up" />
       <View style={styles.top}>
         {/* Check badge with little accents around it */}
         <View style={styles.badgeWrap}>
@@ -51,6 +54,12 @@ export default function SuccessScreen() {
           You&apos;re in, {user.firstName}!
         </Text>
         <Text style={styles.body}>Your RallyVT account is verified and ready. Welcome home to campus life.</Text>
+        <View style={styles.editHint}>
+          <MaterialIcons name="person" size={16} color={ac.primary} />
+          <Text style={styles.editHintText}>
+            Want to add your major, bio, or interests? Tap your profile icon anytime to edit your profile.
+          </Text>
+        </View>
 
         <View style={styles.profileCard}>
           <View style={styles.profileLeft}>
@@ -133,4 +142,16 @@ const styles = StyleSheet.create({
     backgroundColor: ac.secondary,
   },
   chant: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  editHint: {
+    width: '100%',
+    maxWidth: 320,
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    borderRadius: radius.lg,
+    backgroundColor: alpha(ac.primaryFixed, 0.35),
+  },
+  editHintText: { ...at.labelMd, color: ac.foreground, flex: 1 },
 });

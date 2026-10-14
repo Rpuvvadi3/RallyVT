@@ -1,11 +1,15 @@
 const express = require('express');
 const db = require('../db');
-const { requireDevHost, warnIfEnabled } = require('./devIdentity');
+const { requireAuth } = require('../auth/tokens');
 const { validateEvent, startIsPast } = require('./validate');
 
 const router = express.Router();
 
-warnIfEnabled();
+// The signed-in user (from the login token, see auth/tokens.js) is the host
+function asHost(req, res, next) {
+  req.hostUserId = req.userId;
+  next();
+}
 
 // Columns sent back to the app (skips the generated PostGIS "location" column)
 const EVENT_COLUMNS = `id, host_id, title, description, category, tags, starts_at, ends_at,
@@ -35,9 +39,9 @@ async function replayOrConflict(client, res, existing, hostId) {
 }
 
 // POST /events: creates an event (and its invite list, for invite-only events) in one transaction.
-// The host comes from the identity middleware, never from the request body.
+// The host comes from the login token, never from the request body.
 // The client sends its own event id and reuses it on retries, so a lost response can be retried safely.
-router.post('/', requireDevHost, express.json({ limit: '32kb' }), async (req, res) => {
+router.post('/', requireAuth, asHost, express.json({ limit: '32kb' }), async (req, res) => {
   const { errors, value } = validateEvent(req.body);
   if (Object.keys(errors).length > 0) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields: errors });

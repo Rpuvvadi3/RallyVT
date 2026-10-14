@@ -3,16 +3,19 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { ac, at } from '@/constants/auth-theme';
 
-// Segmented 3-step bar with the "Step N of 3" label underneath
-export function StepProgress({ step, label, right }: { step: 1 | 2 | 3; label: string; right?: ReactNode }) {
+// Sign up has 4 steps: 1 email, 2 code, 3 about you, 4 you're set up
+export const SIGNUP_STEPS = 4;
+
+// Segmented progress bar with the "Step N of 4" label underneath
+export function StepProgress({ step, label, right }: { step: 1 | 2 | 3 | 4; label: string; right?: ReactNode }) {
   return (
     <View>
       <View
         style={styles.track}
         accessibilityRole="progressbar"
-        accessibilityLabel={`Step ${step} of 3`}
-        accessibilityValue={{ min: 1, max: 3, now: step }}>
-        {[1, 2, 3].map((i) => (
+        accessibilityLabel={`Step ${step} of ${SIGNUP_STEPS}`}
+        accessibilityValue={{ min: 1, max: SIGNUP_STEPS, now: step }}>
+        {Array.from({ length: SIGNUP_STEPS }, (_, i) => i + 1).map((i) => (
           <View
             key={i}
             style={[styles.segment, { backgroundColor: i <= step ? ac.primaryContainer : ac.surfaceContainerHigh }]}
@@ -21,7 +24,7 @@ export function StepProgress({ step, label, right }: { step: 1 | 2 | 3; label: s
       </View>
       <View style={styles.row}>
         <Text style={styles.label}>
-          Step {step} of 3: {label}
+          Step {step} of {SIGNUP_STEPS}: {label}
         </Text>
         {right}
       </View>

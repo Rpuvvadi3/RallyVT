@@ -47,7 +47,8 @@ export default function CreateAccountScreen() {
 
   const passwordOk = isValidPassword(password);
   const showPasswordError = passwordTouched && !!password && !passwordOk;
-  const canSubmit = !!firstName.trim() && !!lastName.trim() && passwordOk && !!classYear && agreed;
+  // Photo, name, and class year are all required (they fill in the profile the rest of the app shows)
+  const canSubmit = !!photoUri && !!firstName.trim() && !!lastName.trim() && passwordOk && !!classYear && agreed;
 
   async function pickPhoto() {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -55,6 +56,8 @@ export default function CreateAccountScreen() {
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.7,
+      // iPhone: hand back a widely supported format (JPEG) instead of HEIC
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     });
     if (!result.canceled) setPhotoUri(result.assets[0].uri);
   }
@@ -109,7 +112,7 @@ export default function CreateAccountScreen() {
           <Text style={styles.motto}>Ut Prosim • That I May Serve</Text>
         </View>
       }>
-      <StepProgress step={3} label="Account Setup" right={<Text style={styles.finalStep}>Final step! 🎉</Text>} />
+      <StepProgress step={3} label="About You" right={<Text style={styles.finalStep}>Almost done!</Text>} />
 
       <Text style={styles.heading} accessibilityRole="header">
         Set up your account
@@ -150,7 +153,9 @@ export default function CreateAccountScreen() {
             <Text style={[at.labelSm, { color: ac.error }]}>Remove photo</Text>
           </Pressable>
         ) : (
-          <Text style={styles.photoCaption}>Profile photo (optional)</Text>
+          <Text style={styles.photoCaption}>
+            Profile photo <Text style={{ color: ac.primaryContainer }}>*</Text>
+          </Text>
         )}
       </View>
 

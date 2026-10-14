@@ -11,6 +11,7 @@ import { FilterSheet } from '@/components/events/filter-sheet';
 import { IconButton } from '@/components/events/icon-button';
 import { LiveDot } from '@/components/events/live-dot';
 import { ProgressBar } from '@/components/events/progress-bar';
+import { LoadState, useRefreshOnFocus } from '@/components/events/load-state';
 import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
@@ -32,7 +33,7 @@ import {
 } from '@/lib/events/format';
 import { openDirections } from '@/lib/events/links';
 import { groupByLocation, inBounds, type Bounds } from '@/lib/events/map-groups';
-import { isMine } from '@/lib/events/mock-data';
+import { isMine } from '@/lib/events/is-mine';
 import { useNow } from '@/lib/events/use-now';
 import type { EventCategory, RallyEvent } from '@/lib/events/types';
 
@@ -49,7 +50,8 @@ function openEvent(e: RallyEvent) {
 
 // Campus map: pins for upcoming events (grouped by spot) and a panel listing what's in view
 export default function CampusMapScreen() {
-  const { events, origin, originIsUser, userLocation, locateUser, showToast } = useEvents();
+  const { events, origin, originIsUser, userLocation, locateUser, showToast, status } = useEvents();
+  useRefreshOnFocus();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<Category>('all');
   const [filters, setFilters] = useState<EventFilters>(DEFAULT_FILTERS);
@@ -101,6 +103,11 @@ export default function CampusMapScreen() {
           center={center}
           showUser={userLocation != null}
         />
+        {status !== 'ready' && (
+          <View style={styles.loadOverlay}>
+            <LoadState />
+          </View>
+        )}
 
         {/* Search + filter chips */}
         <View style={styles.overlayTop} pointerEvents="box-none">
@@ -411,6 +418,16 @@ function PreviewCard({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: rally.surface },
   mapArea: { flex: 1, backgroundColor: rally.surfaceContainerHighest },
+  loadOverlay: {
+    position: 'absolute',
+    left: GUTTER,
+    right: GUTTER,
+    top: '30%',
+    borderRadius: 12,
+    backgroundColor: rally.surfaceContainerLowest,
+    zIndex: 20,
+    ...shadow.lg,
+  },
   inline: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
   overlayTop: { position: 'absolute', top: 12, left: 0, right: 0, gap: 8 },
   searchBox: {
@@ -504,7 +521,7 @@ const styles = StyleSheet.create({
     fontSize: 9,
     textTransform: 'uppercase',
     color: rally.inverseOnSurface,
-    backgroundColor: 'rgba(50,48,47,0.8)',
+    backgroundColor: 'rgba(30,35,42,0.8)',
     paddingHorizontal: 4,
     borderRadius: 4,
     overflow: 'hidden',

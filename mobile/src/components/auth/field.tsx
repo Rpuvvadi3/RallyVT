@@ -87,6 +87,7 @@ export function FieldHint({ icon, iconColor = ac.foregroundMuted, text }: { icon
 export const inputText: TextStyle = {
   ...at.bodyMd,
   flex: 1,
+  minWidth: 0, // let the text box shrink so icons / "@vt.edu" on the same row stay on screen
   height: '100%',
   paddingHorizontal: 10,
   color: ac.foreground,
@@ -96,9 +97,10 @@ export const inputText: TextStyle = {
 const styles = StyleSheet.create({
   labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6, gap: 8 },
   label: { ...at.labelMd, color: ac.foreground, fontFamily: at.labelLg.fontFamily },
-  shell: { borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', overflow: 'hidden' },
+  shell: { borderRadius: radius.lg, flexDirection: 'row', alignItems: 'center', overflow: 'hidden', width: '100%' },
   affix: {
     alignSelf: 'stretch',
+    flexShrink: 0, // "@vt.edu" never gets squeezed or pushed off the edge
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
