@@ -44,12 +44,12 @@ CREATE INDEX events_location_idx  ON events USING GIST (location);
 CREATE INDEX events_host_idx      ON events (host_id);
 
 -- One row per person going (RSVP is yes/no; "interested" = saving the event, see event_saves).
+-- There is no separate check-in: going to an event that happened = attended it.
 -- Cancelling an RSVP = deleting the row. Rows for ended events are attendance history:
 -- the API must not delete them once the event is over.
 CREATE TABLE event_rsvps (
   event_id       uuid NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   user_id        uuid NOT NULL REFERENCES users(id)  ON DELETE CASCADE,
-  checked_in_at  timestamptz,                      -- set when they tap "I'm Here"
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (event_id, user_id)                  -- can't RSVP twice
