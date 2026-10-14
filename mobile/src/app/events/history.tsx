@@ -10,6 +10,7 @@ import { GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { isPast } from '@/lib/events/format';
 import { isMine } from '@/lib/events/mock-data';
+import { useNow } from '@/lib/events/use-now';
 import type { RallyEvent } from '@/lib/events/types';
 
 type Filter = 'all' | 'attended' | 'hosted';
@@ -33,7 +34,7 @@ export default function HistoryScreen() {
     FILTERS.some((f) => f.value === params.filter) ? (params.filter as Filter) : 'all',
   );
 
-  const now = Date.now();
+  const now = useNow();
   const over = (e: RallyEvent) => isPast(e, now);
   const attended = events.filter((e) => !isMine(e) && e.isGoing && e.status === 'active' && over(e));
   const hosted = events.filter((e) => isMine(e) && (over(e) || e.status === 'cancelled'));

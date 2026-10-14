@@ -160,7 +160,6 @@ export function HostRow({ event }: { event: RallyEvent }) {
   const { openEdit } = useHostActions();
   const cancelled = event.status === 'cancelled';
   const past = isPast(event);
-  const live = isLive(event);
   const invite = event.visibility === 'invite_only';
 
   return (

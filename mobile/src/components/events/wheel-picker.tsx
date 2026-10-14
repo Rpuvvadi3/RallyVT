@@ -41,7 +41,6 @@ export function Wheel<T extends string | number>({
   // Scroll to the selected value on mount and whenever it changes from outside the wheel
   useEffect(() => {
     if (index !== lastIndex.current) scrollToIndex(index);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index]);
 
   function nearestEnabled(i: number) {

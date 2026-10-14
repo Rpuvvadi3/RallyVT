@@ -39,6 +39,19 @@ type EventsContextValue = {
 
 const EventsContext = createContext<EventsContextValue | null>(null);
 
+// Asks for location permission (if it can) and returns the phone's position, or null
+async function findLocation(): Promise<Coords | null> {
+  try {
+    let { status, canAskAgain } = await Location.getForegroundPermissionsAsync();
+    if (status !== 'granted' && canAskAgain) ({ status } = await Location.requestForegroundPermissionsAsync());
+    if (status !== 'granted') return null;
+    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    return { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+  } catch {
+    return null;
+  }
+}
+
 // Holds the events list and the current user's RSVPs/saves so every events screen stays in sync.
 // TODO: when the API exists, load events from it and call it inside these actions.
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -48,23 +61,22 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   const [userLocation, setUserLocation] = useState<Coords | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Recenter button: ask again if needed, then remember where the user is
   async function locateUser() {
-    try {
-      let { status, canAskAgain } = await Location.getForegroundPermissionsAsync();
-      if (status !== 'granted' && canAskAgain) ({ status } = await Location.requestForegroundPermissionsAsync());
-      if (status !== 'granted') return null;
-      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const coords = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
-      setUserLocation(coords);
-      return coords;
-    } catch {
-      return null;
-    }
+    const coords = await findLocation();
+    if (coords) setUserLocation(coords);
+    return coords;
   }
 
+  // Look up the location once when the events screens open
   useEffect(() => {
-    locateUser();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    findLocation().then((coords) => {
+      if (active && coords) setUserLocation(coords);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const originIsUser = userLocation != null && milesBetween(userLocation, DRILLFIELD) <= ON_CAMPUS_MILES;

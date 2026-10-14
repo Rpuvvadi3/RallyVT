@@ -33,6 +33,7 @@ import {
 import { openDirections } from '@/lib/events/links';
 import { groupByLocation, inBounds, type Bounds } from '@/lib/events/map-groups';
 import { isMine } from '@/lib/events/mock-data';
+import { useNow } from '@/lib/events/use-now';
 import type { EventCategory, RallyEvent } from '@/lib/events/types';
 
 type Category = 'all' | 'live' | EventCategory;
@@ -58,7 +59,7 @@ export default function CampusMapScreen() {
   const [collapsed, setCollapsed] = useState(false);
   const [center, setCenter] = useState<{ coords: Coords; key: number } | null>(null);
 
-  const now = Date.now();
+  const now = useNow();
   // Invite-only events never show on the map
   const upcoming = events.filter((e) => e.status === 'active' && e.visibility === 'public' && !isPast(e, now));
   const liveCount = upcoming.filter((e) => isLive(e, now)).length;

@@ -12,20 +12,23 @@ import { Sheet } from './sheet';
 // Popup list of everyone going to (or who went to) an event
 export function AttendeesSheet({ event, visible, onClose }: { event: RallyEvent; visible: boolean; onClose: () => void }) {
   const { loadAttendees } = useEvents();
-  const [people, setPeople] = useState<Person[] | null>(null);
+  // Results are tagged with the event they belong to; a mismatch means we're still loading
+  const key = visible ? `${event.id}:${event.goingCount}` : null;
+  const [loaded, setLoaded] = useState<{ key: string; people: Person[] } | null>(null);
+  const people = loaded && loaded.key === key ? loaded.people : null;
   const friendIds = new Set(event.friendsGoing.map((f) => f.id));
   const ended = isPast(event);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!key) return;
     let active = true;
-    setPeople(null);
-    loadAttendees(event.id).then((list) => active && setPeople(list));
+    loadAttendees(event.id).then((list) => {
+      if (active) setLoaded({ key, people: list });
+    });
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, event.id, event.goingCount]);
+  }, [key, event.id, loadAttendees]);
 
   return (
     <Sheet visible={visible} onClose={onClose} title={`${event.goingCount} Hokies ${ended ? 'went' : 'going'}`}>

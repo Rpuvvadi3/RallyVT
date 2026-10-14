@@ -18,6 +18,7 @@ import { CATEGORY_META, clockParts, dayLabel, isLive, isPast, timeUntil, walkMin
 import { useHostActions } from '@/lib/events/host-actions';
 import { openDirections } from '@/lib/events/links';
 import { isMine } from '@/lib/events/mock-data';
+import { useNow } from '@/lib/events/use-now';
 import type { RallyEvent } from '@/lib/events/types';
 
 type Tab = 'upcoming' | 'invites' | 'saved' | 'hosting';
@@ -31,7 +32,7 @@ export default function MyEventsScreen() {
   const [tab, setTab] = useState<Tab>(TABS.includes(params.tab as Tab) ? (params.tab as Tab) : 'upcoming');
   const [attendeesFor, setAttendeesFor] = useState<RallyEvent | null>(null);
 
-  const now = Date.now();
+  const now = useNow();
   const notMine = events.filter((e) => !isMine(e) && !isPast(e, now));
   // Invitations waiting for an answer
   const invitations = notMine

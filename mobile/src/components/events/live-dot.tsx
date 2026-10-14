@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { Animated, Platform, StyleSheet, View } from 'react-native';
 
 import { rally } from '@/constants/event-theme';
 
 // Small dot with a pulsing ring, used for "Happening now" badges
 export function LiveDot({ color = rally.liveEmerald, size = 8 }: { color?: string; size?: number }) {
-  const pulse = useRef(new Animated.Value(0)).current;
+  const [pulse] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     const loop = Animated.loop(

@@ -23,6 +23,7 @@ import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { useHostActions } from '@/lib/events/host-actions';
+import { useNow } from '@/lib/events/use-now';
 import { activeFilterCount, applyFilters, DEFAULT_FILTERS, whenSummary, type EventFilters } from '@/lib/events/filters';
 import { CATEGORY_META, isLive, isPast, matchesQuery, milesBetween, startTime } from '@/lib/events/format';
 import type { EventCategory, RallyEvent } from '@/lib/events/types';
@@ -56,7 +57,7 @@ export default function BrowseEventsScreen() {
     setPage(1);
   }
 
-  const now = Date.now();
+  const now = useNow();
   // Invite-only events never show here; they live in the invitee's My Events
   const upcoming = events.filter((e) => e.status === 'active' && e.visibility === 'public' && !isPast(e, now));
   const totalLive = upcoming.filter((e) => isLive(e, now)).length;
