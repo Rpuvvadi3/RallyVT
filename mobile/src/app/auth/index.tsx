@@ -1,98 +1,112 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { MaterialIcons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
+import { router } from 'expo-router';
+import { StyleSheet, Text, View } from 'react-native';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { AuthButton } from '@/components/auth/auth-button';
+import { AuthScreen } from '@/components/auth/auth-screen';
+import { LiveDot } from '@/components/events/live-dot';
+import { ac, at, elevation, radius } from '@/constants/auth-theme';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
+const HERO_IMAGE = 'https://i.etsystatic.com/28657120/r/il/8badbb/5553707131/il_fullxfull.5553707131_sqy4.jpg';
+
+// 1. Welcome: logo, campus hero card, and the sign up / log in buttons
+export default function WelcomeScreen() {
   return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
-}
-
-export default function HomeScreen() {
-  return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
+    <AuthScreen
+      footer={
+        <View style={styles.actions}>
+          <AuthButton
+            label="Sign up with your VT email"
+            leadingIcon="mail"
+            trailingIcon={undefined}
+            onPress={() => router.push('/auth/email')}
           />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
+          <AuthButton
+            label="I already have an account"
+            variant="secondary"
+            trailingIcon="arrow-forward"
+            onPress={() => router.push('/auth/login')}
+            style={{ marginTop: 12 }}
           />
-        </ThemedView>
+          <View style={styles.disclaimer}>
+            <MaterialIcons name="lock" size={15} color={ac.hokieStone} />
+            <Text style={styles.disclaimerText}>
+              Only <Text style={styles.strong}>@vt.edu</Text> addresses can create an account.
+            </Text>
+          </View>
+        </View>
+      }>
+      {/* Brand lockup */}
+      <View style={styles.brand}>
+        <View style={styles.logo}>
+          <MaterialIcons name="shield" size={34} color={ac.primaryContainer} />
+          <View style={styles.logoDot} />
+        </View>
+        <Text style={styles.wordmark} accessibilityRole="header">
+          RallyVT
+        </Text>
+        <Text style={styles.tagline}>The campus hub for Virginia Tech Hokies</Text>
+        <View style={styles.statusPill}>
+          <LiveDot color={ac.secondary} />
+          <Text style={styles.statusText}>Virginia Tech • Blacksburg, VA</Text>
+        </View>
+      </View>
 
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+      {/* Hero image */}
+      <Image
+        source={{ uri: HERO_IMAGE }}
+        style={styles.hero}
+        contentFit="cover"
+        transition={200}
+        accessibilityLabel="Virginia Tech campus"
+      />
+    </AuthScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
+  brand: { alignItems: 'center', paddingTop: 16 },
+  logo: {
+    width: 80,
+    height: 80,
+    borderRadius: radius.lg,
+    backgroundColor: ac.surfaceSubtle,
+    alignItems: 'center',
     justifyContent: 'center',
+    ...elevation.sm,
+  },
+  logoDot: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: ac.secondary,
+  },
+  wordmark: { ...at.display, color: ac.primaryContainer, marginTop: 16 },
+  tagline: { ...at.bodySm, color: ac.foregroundMuted, marginTop: 4, textAlign: 'center', maxWidth: 260 },
+  statusPill: {
+    marginTop: 12,
     flexDirection: 'row',
-  },
-  safeArea: {
-    flex: 1,
-    paddingHorizontal: Spacing.four,
     alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+    backgroundColor: ac.surfaceContainer,
   },
-  heroSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+  statusText: { ...at.labelSm, color: ac.onSurface },
+  hero: {
+    marginTop: 24,
+    width: '100%',
+    aspectRatio: 4 / 3,
+    borderRadius: radius.lg,
+    backgroundColor: ac.surfaceSubtle,
   },
-  title: {
-    textAlign: 'center',
-  },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
-  },
+  actions: { width: '100%' },
+  disclaimer: { marginTop: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  disclaimerText: { ...at.bodySm, color: ac.foregroundMuted, textAlign: 'center', flexShrink: 1 },
+  strong: { fontFamily: at.titleSm.fontFamily, color: ac.foreground },
 });

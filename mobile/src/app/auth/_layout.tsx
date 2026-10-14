@@ -1,18 +1,39 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+  useFonts,
+} from '@expo-google-fonts/inter';
+import { Stack } from 'expo-router';
+import { ActivityIndicator, View } from 'react-native';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import { ac } from '@/constants/auth-theme';
+import { SignupProvider } from '@/lib/auth/signup-store';
 
-SplashScreen.preventAutoHideAsync();
+// Auth section: welcome (index), sign up steps (email, verify, create, success), and log in
+export default function AuthLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+  });
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+  if (!fontsLoaded && !fontError) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: ac.surfaceBase }}>
+        <ActivityIndicator color={ac.primaryContainer} />
+      </View>
+    );
+  }
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
+    <SignupProvider>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: ac.surfaceBase } }}>
+        {/* No swiping back once the account exists */}
+        <Stack.Screen name="success" options={{ gestureEnabled: false }} />
+      </Stack>
+    </SignupProvider>
   );
 }

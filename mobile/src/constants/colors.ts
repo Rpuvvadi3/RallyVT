@@ -1,3 +1,5 @@
+import Constants from 'expo-constants';
+
 // Rally VT colors (from the profile wireframe)
 export const colors = {
   maroon: '#861f41',
@@ -15,5 +17,8 @@ export const colors = {
   white: '#ffffff',
 };
 
-// Server address. On a phone, use your laptop's IP instead of localhost
-export const API_URL = 'http://localhost:3000';
+// Server address. Set EXPO_PUBLIC_API_URL to override; otherwise uses the laptop running
+// Expo (so it works from a phone on the same Wi-Fi), falling back to localhost
+const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
+export const API_URL =
+  process.env.EXPO_PUBLIC_API_URL ?? (expoHost ? `http://${expoHost}:3000` : 'http://localhost:3000');

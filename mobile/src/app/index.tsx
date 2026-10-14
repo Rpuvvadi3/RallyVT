@@ -44,6 +44,10 @@ export default function HomeScreen() {
         <Link href="/events" style={styles.eventsLink}>
           Go to Events →
         </Link>
+        {/* TEMPORARY: way into sign up / log in until the app opens there */}
+        <Link href="/auth" style={styles.eventsLink}>
+          Sign up / Log in →
+        </Link>
 
         <ThemedText type="code" style={styles.code}>
           get started
