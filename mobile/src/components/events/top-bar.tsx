@@ -1,4 +1,5 @@
 import { MaterialIcons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -41,7 +42,7 @@ export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
           </View>
         </View>
         <View style={styles.right}>
-          {/* TODO: hook up once notifications and profile pages are merged in */}
+          {/* TODO: hook up notifications once that page is merged in */}
           <IconButton
             icon="notifications-none"
             label="Notifications"
@@ -52,7 +53,7 @@ export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
           <IconButton
             icon="person"
             label="Profile"
-            onPress={() => showToast('Profile is coming soon')}
+            onPress={() => router.push('/profile-setup')}
             size={18}
             color={rally.white}
             style={[styles.iconBtn, styles.profile]}
