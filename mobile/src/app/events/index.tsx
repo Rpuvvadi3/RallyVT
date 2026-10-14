@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +18,7 @@ import { FilterSheet } from '@/components/events/filter-sheet';
 import { IconButton } from '@/components/events/icon-button';
 import { LiveCard, LiveHeader, liveOrder, liveSearchFields } from '@/components/events/live-card';
 import { LiveDot } from '@/components/events/live-dot';
+import { LoadState, useRefreshOnFocus } from '@/components/events/load-state';
 import { Pagination } from '@/components/events/pagination';
 import { Sheet } from '@/components/events/sheet';
 import { TopBar } from '@/components/events/top-bar';
@@ -37,8 +39,9 @@ const SORT_LABELS: Record<Sort, string> = { soonest: 'Starting soonest', closest
 
 // Browse events: search, category pills, Happening Now carousel, and the paged event feed
 export default function BrowseEventsScreen() {
-  const { events, origin, originIsUser } = useEvents();
+  const { events, origin, originIsUser, status, refreshing, refresh } = useEvents();
   const { openCreate } = useHostActions();
+  useRefreshOnFocus();
   const { width } = useWindowDimensions();
   const listRef = useRef<FlatList<RallyEvent>>(null);
   const [query, setQuery] = useState('');
@@ -217,13 +220,18 @@ export default function BrowseEventsScreen() {
         ListHeaderComponent={header}
         ListFooterComponent={footer}
         ListEmptyComponent={
-          <View style={styles.empty}>
-            <MaterialIcons name="search-off" size={32} color={rally.onSurfaceVariant} />
-            <Text style={styles.emptyText}>
-              {category === 'live' ? 'Nothing is happening right now that matches.' : 'No rallies match that. Try another filter or search.'}
-            </Text>
-          </View>
+          status !== 'ready' ? (
+            <LoadState />
+          ) : (
+            <View style={styles.empty}>
+              <MaterialIcons name="search-off" size={32} color={rally.onSurfaceVariant} />
+              <Text style={styles.emptyText}>
+                {category === 'live' ? 'Nothing is happening right now that matches.' : 'No rallies match that. Try another filter or search.'}
+              </Text>
+            </View>
+          )
         }
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => refresh()} tintColor={rally.primaryContainer} />}
         ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"

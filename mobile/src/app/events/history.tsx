@@ -1,15 +1,16 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BottomNav } from '@/components/events/bottom-nav';
 import { byStartDesc, EventRow, HostRow, StatsCard } from '@/components/events/my-event-rows';
+import { LoadState, useRefreshOnFocus } from '@/components/events/load-state';
 import { TopBar } from '@/components/events/top-bar';
 import { GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { isPast } from '@/lib/events/format';
-import { isMine } from '@/lib/events/mock-data';
+import { isMine } from '@/lib/events/is-mine';
 import { useNow } from '@/lib/events/use-now';
 import type { RallyEvent } from '@/lib/events/types';
 
@@ -28,7 +29,8 @@ function goBack() {
 // History: everything that's over — events attended, rallies hosted, and cancellations.
 // Saved events you didn't go to aren't shown (they stay in event_saves for the host's count).
 export default function HistoryScreen() {
-  const { events } = useEvents();
+  const { events, refreshing, refresh } = useEvents();
+  useRefreshOnFocus();
   const params = useLocalSearchParams<{ filter?: string }>();
   const [filter, setFilter] = useState<Filter>(
     FILTERS.some((f) => f.value === params.filter) ? (params.filter as Filter) : 'all',
@@ -61,7 +63,11 @@ export default function HistoryScreen() {
   return (
     <View style={styles.screen}>
       <TopBar title="History" showLocation={false} onBack={goBack} />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => refresh()} tintColor={rally.primaryContainer} />}>
+        <LoadState />
         <StatsCard attended={attended} hostedCount={hostedCount} />
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chips}>

@@ -46,4 +46,5 @@ export type RallyEvent = {
   isSaved: boolean; // current user has an event_saves row
   isInvited: boolean; // current user has an event_invites row (invite-only events)
   invitedCount: number; // computed: event_invites rows (shown to the host)
+  isHost: boolean; // the logged-in user is hosting this event
 };

@@ -77,5 +77,5 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: rally.white,
   },
-  shadowDot: { width: 10, height: 4, borderRadius: 4, backgroundColor: 'rgba(29,27,26,0.25)', marginTop: 4 },
+  shadowDot: { width: 10, height: 4, borderRadius: 4, backgroundColor: 'rgba(17,24,39,0.25)', marginTop: 4 },
 });

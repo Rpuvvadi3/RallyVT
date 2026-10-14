@@ -2,6 +2,7 @@
 import { Platform } from 'react-native';
 
 import { API_URL } from '@/constants/colors';
+import { photoFile } from '@/lib/api';
 
 import { saveSession } from './session';
 
@@ -91,8 +92,7 @@ export async function createAccount(account: NewAccount): Promise<AuthUser> {
       const blob = await (await fetch(account.photoUri)).blob();
       form.append('photo', blob, 'avatar.jpg');
     } else {
-      // React Native's FormData takes { uri, name, type } for files
-      form.append('photo', { uri: account.photoUri, name: 'avatar.jpg', type: 'image/jpeg' } as unknown as Blob);
+      form.append('photo', photoFile(account.photoUri));
     }
   }
   const { token, user } = await request<{ token: string; user: AuthUser }>('/auth/signup', {

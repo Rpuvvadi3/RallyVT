@@ -1,12 +1,11 @@
-import { useEvents } from './events-store';
+import { router } from 'expo-router';
 
 // Every "Create a Rally" and "Edit" button in the events screens goes through here.
-// TODO: when the Create Event screen is merged in, replace these two bodies with router.push(...)
-// to that screen (for edit, pass the event id). Nothing else needs to change.
+// Both open Simran's Create Event screen (app/create-event.tsx); ?edit=<id> switches it to editing that event.
+// Deleting is useEvents().deleteEvent (it needs the "are you sure?" popup from the events screens).
 export function useHostActions() {
-  const { showToast } = useEvents();
   return {
-    openCreate: () => showToast('Create Event is coming soon'),
-    openEdit: (_eventId: string) => showToast('Editing events is coming soon'),
+    openCreate: () => router.push('/create-event'),
+    openEdit: (eventId: string) => router.push({ pathname: '/create-event', params: { edit: eventId } }),
   };
 }

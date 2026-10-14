@@ -155,8 +155,9 @@ export function EventRow({ event }: { event: RallyEvent }) {
   );
 }
 
-// A rally the user is hosting: host-only numbers (going, saved, invited) and Edit
-export function HostRow({ event }: { event: RallyEvent }) {
+// A rally the user is hosting: host-only numbers (going, saved, invited) and Edit.
+// showHostingTag marks it as yours where it's mixed in with RSVPs (My Events → Upcoming).
+export function HostRow({ event, showHostingTag = false }: { event: RallyEvent; showHostingTag?: boolean }) {
   const { openEdit } = useHostActions();
   const cancelled = event.status === 'cancelled';
   const past = isPast(event);
@@ -167,6 +168,12 @@ export function HostRow({ event }: { event: RallyEvent }) {
       <RowHeader event={event} />
       <View style={styles.rowBottom}>
         <View style={[styles.inline, { flexWrap: 'wrap', gap: 4 }]}>
+          {showHostingTag && (
+            <View style={styles.hostingTag}>
+              <MaterialIcons name="star" size={12} color={rally.secondary} />
+              <Text style={styles.hostingTagText}>Hosting</Text>
+            </View>
+          )}
           {invite && <InviteTag />}
           {cancelled ? (
             <Text style={[styles.pillText, { backgroundColor: rally.errorContainer, color: rally.error }]}>Cancelled</Text>
@@ -258,6 +265,8 @@ const styles = StyleSheet.create({
   labelMuted: { ...type.labelSm, color: rally.onSurfaceVariant },
   roundBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: rally.surfaceContainer },
   rowBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  hostingTag: { flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, backgroundColor: rally.burntOrangeTint },
+  hostingTagText: { ...type.labelSm, color: rally.secondary },
   smallPill: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -60,7 +60,7 @@ export function MiniMap({ event }: { event: RallyEvent }) {
 }
 
 const styles = StyleSheet.create({
-  canvas: { backgroundColor: '#EBE6E3', overflow: 'hidden' },
+  canvas: { backgroundColor: '#e6e8eb', overflow: 'hidden' },
   center: { alignItems: 'center', justifyContent: 'center' },
   drillfield: {
     position: 'absolute',

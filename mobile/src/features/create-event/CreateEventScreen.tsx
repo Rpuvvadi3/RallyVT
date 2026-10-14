@@ -2,11 +2,12 @@ import {
   PlusJakartaSans_400Regular,
   PlusJakartaSans_600SemiBold,
   PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
   useFonts,
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { MaterialIcons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -21,10 +22,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { TopBar } from '@/components/events/top-bar';
 import { colors } from '@/constants/colors';
+import { ApiError, apiJson } from '@/lib/api';
+import { isPast } from '@/lib/events/format';
+import type { RallyEvent } from '@/lib/events/types';
 
-import { AppHeader } from './AppHeader';
-import { createEvent, type SavedEvent } from './api';
+import { createEvent, updateEvent, type SavedEvent } from './api';
 import { DateCalendar } from './DateCalendar';
 import { clearDraft, loadDraft, saveDraft } from './draft';
 import {
@@ -42,13 +46,14 @@ import {
   formatDate,
   formatDuration,
   formatTime,
+  formFromEvent,
   initialForm,
   isBlank,
   isSameDay,
   isValidInvite,
   makeRequestId,
-  nextWeekend,
   normalizeInvite,
+  parseCapacity,
   refreshLiveNow,
   resolveTimes,
   startLiveNow,
@@ -78,7 +83,6 @@ const CATEGORY_ICONS: Record<CategoryKey, IconName> = {
 const DATE_CHIPS: { key: DateChip; label: string; icon?: IconName }[] = [
   { key: 'today', label: 'Today' },
   { key: 'tomorrow', label: 'Tomorrow' },
-  { key: 'weekend', label: 'Weekend' },
   { key: 'custom', label: 'Custom', icon: 'event' },
 ];
 
@@ -128,10 +132,21 @@ export default function CreateEventScreen() {
     PlusJakartaSans_400Regular,
     PlusJakartaSans_600SemiBold,
     PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold, // the shared header's "RallyVT" wordmark
   });
 
-  const [form, setForm] = useState<FormState>(() => loadDraft() ?? initialForm());
-  const [draftRestored, setDraftRestored] = useState(() => loadDraft() !== null);
+  // /create-event?edit=<id> edits that event instead (host only; see useHostActions().openEdit)
+  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  const editId = typeof edit === 'string' && edit !== '' ? edit : null;
+  const editing = editId !== null;
+  const [original, setOriginal] = useState<RallyEvent | null>(null);
+  const [editLoad, setEditLoad] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [editLoadError, setEditLoadError] = useState('');
+  const [savedEdit, setSavedEdit] = useState<{ changes: string[]; notifiedCount: number } | null>(null);
+
+  // Drafts are only for new events; an edit always starts from the saved event
+  const [form, setForm] = useState<FormState>(() => (editing ? initialForm() : (loadDraft() ?? initialForm())));
+  const [draftRestored, setDraftRestored] = useState(() => !editing && loadDraft() !== null);
   const [phase, setPhase] = useState<Phase>('editing');
   const [showErrors, setShowErrors] = useState(false);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -147,6 +162,27 @@ export default function CreateEventScreen() {
   const inFlight = useRef(false);
   const attempt = useRef<{ fingerprint: string; id: string } | null>(null);
   const uncertainId = useRef<string | null>(null); // request id whose outcome we could not confirm
+
+  // Editing: load the event and fill the form with it
+  useEffect(() => {
+    if (!editId) return;
+    let active = true;
+    apiJson<{ event: RallyEvent }>(`/events/${editId}`)
+      .then(({ event }) => {
+        if (!active) return;
+        setOriginal(event);
+        setForm(formFromEvent(event));
+        setEditLoad('ready');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setEditLoadError(err instanceof ApiError ? (err.status === 404 ? "We couldn't find that event." : err.message) : "Couldn't load this event.");
+        setEditLoad('error');
+      });
+    return () => {
+      active = false;
+    };
+  }, [editId]);
 
   if (!fontsLoaded && !fontError) {
     return null;
@@ -169,8 +205,7 @@ export default function CreateEventScreen() {
     }
     setCalendarOpen(false);
     if (chip === 'today') update({ dateChip: chip, date: today });
-    else if (chip === 'tomorrow') update({ dateChip: chip, date: addDays(today, 1) });
-    else update({ dateChip: chip, date: nextWeekend(today) });
+    else update({ dateChip: chip, date: addDays(today, 1) });
   }
 
   function toggleLive(on: boolean) {
@@ -216,7 +251,7 @@ export default function CreateEventScreen() {
 
   function leave() {
     if (router.canGoBack()) router.back();
-    else router.replace('/');
+    else router.replace('/events');
   }
 
   // Drafts live in memory only (see draft.ts). A blank form has nothing worth saving.
@@ -300,7 +335,7 @@ export default function CreateEventScreen() {
           setBanner({ tone: 'error', text: result.message });
           break;
         case 'unauthorized':
-          setBanner({ tone: 'error', text: "Couldn't verify who you are. The development sign-in isn't enabled on this server." });
+          setBanner({ tone: 'error', text: 'Your session expired. Log in again to publish this event.' });
           break;
         case 'conflict':
           attempt.current = null;
@@ -331,21 +366,137 @@ export default function CreateEventScreen() {
     }
   }
 
+  // Editing: the start time only has to be in the future if the host moved it (a live rally can still be edited),
+  // capacity can't drop below the people already going, and visibility / invites can't change (so aren't checked)
+  function editErrors(now: Date) {
+    const startMoved = original !== null && resolveTimes(form.date, form.startMin, form.endMin).startsAt.getTime() !== new Date(original.startsAt).getTime();
+    const errs = validateForm({ ...form, visibility: 'public' }, now, { skipStartCheck: !startMoved });
+    const capacity = parseCapacity(form);
+    const going = original?.goingCount ?? 0;
+    if (!errs.capacity && typeof capacity === 'number' && capacity < going) {
+      errs.capacity = `${going} ${going === 1 ? 'person is' : 'people are'} already going, so capacity can't be lower than ${going}.`;
+    }
+    return errs;
+  }
+
+  async function saveChanges() {
+    if (inFlight.current || !editId) return;
+    if (Object.keys(editErrors(new Date())).length > 0) {
+      setShowErrors(true);
+      setBanner({ tone: 'error', text: 'Fix the highlighted fields to save.' });
+      return;
+    }
+    inFlight.current = true;
+    setPhase('submitting');
+    setBanner(null);
+    try {
+      const result = await updateEvent(editId, buildPayload(form, editId));
+      switch (result.kind) {
+        case 'saved':
+          if (result.changes.length === 0) {
+            setBanner({ tone: 'warn', text: "You haven't changed anything yet." });
+            break;
+          }
+          setSavedEdit(result);
+          setPhase('published');
+          return;
+        case 'invalid':
+          setServerFields(result.fields);
+          setShowErrors(true);
+          setBanner({ tone: 'error', text: result.message });
+          break;
+        case 'refused':
+        case 'failed':
+          setBanner({ tone: 'error', text: result.message });
+          break;
+        case 'unauthorized':
+          setBanner({ tone: 'error', text: 'Your session expired. Log in again to save your changes.' });
+          break;
+      }
+      setPhase('editing');
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
   // ---- Derived values for rendering ----
-  const clientErrors = validateForm(form, new Date());
+  const clientErrors = editing ? editErrors(new Date()) : validateForm(form, new Date());
   const errors = showErrors ? { ...clientErrors, ...serverFields } : serverFields;
   const times = resolveTimes(form.date, form.startMin, form.endMin);
   const duration = form.endMin === form.startMin ? null : times.endsAt.getTime() - times.startsAt.getTime();
   const submitting = phase === 'submitting';
   const today = startOfDay(new Date());
   const locked = form.liveNow; // "Happening Right Now" fixes the date and start time
+  const screenTitle = editing ? 'Edit Event' : 'Create Event';
+
+  // ---- Editing: loading, or an event that can't be edited ----
+  if (editing) {
+    const blocked =
+      editLoad === 'error'
+        ? editLoadError
+        : original && !original.isHost
+          ? 'Only the host can edit this rally.'
+          : original?.status === 'cancelled'
+            ? 'This rally was cancelled, so it can no longer be edited.'
+            : original && isPast(original) && phase !== 'published'
+              ? 'This rally has ended, so it can no longer be edited.'
+              : null;
+    if (editLoad === 'loading' || blocked) {
+      return (
+        <SafeAreaView style={styles.screen} edges={['bottom']}>
+          <TopBar title={screenTitle} onBack={leave} />
+          <View style={[styles.page, styles.centerBox]}>
+            {blocked ? (
+              <>
+                <MaterialIcons name="event-busy" size={40} color={ui.textMuted} />
+                <Text style={styles.mutedCenter}>{blocked}</Text>
+                <Pressable accessibilityRole="button" style={styles.linkButton} onPress={leave}>
+                  <Text style={styles.linkText}>Go back</Text>
+                </Pressable>
+              </>
+            ) : (
+              <ActivityIndicator color={colors.maroon} />
+            )}
+          </View>
+        </SafeAreaView>
+      );
+    }
+  }
+
+  // ---- Edit saved ----
+  if (phase === 'published' && savedEdit) {
+    const told = savedEdit.notifiedCount;
+    return (
+      <SafeAreaView style={styles.screen} edges={['bottom']}>
+        <TopBar title={screenTitle} onBack={leave} />
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.page}>
+            <View style={[styles.card, styles.successCard]}>
+              <MaterialIcons name="check-circle" size={48} color={colors.green} />
+              <Text style={styles.successTitle}>Changes saved!</Text>
+              <Text style={styles.successEvent}>{form.title.trim()}</Text>
+              <Text style={styles.mutedCenter}>Updated: {savedEdit.changes.join(', ')}</Text>
+              <Text style={styles.mutedCenter}>
+                {told > 0
+                  ? `${told} ${told === 1 ? 'person who signed up was' : 'people who signed up were'} notified about the changes.`
+                  : 'No one has signed up yet, so no one needed to be notified.'}
+              </Text>
+              <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={leave}>
+                <Text style={styles.primaryButtonText}>Done</Text>
+              </Pressable>
+            </View>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   // ---- Published ----
   if (phase === 'published' && published) {
     const { event, invitedCount, recovered } = published;
     return (
-      <SafeAreaView style={styles.screen}>
-        <AppHeader />
+      <SafeAreaView style={styles.screen} edges={['bottom']}>
+        <TopBar title="Create Event" onBack={leave} />
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.page}>
             <View style={[styles.card, styles.successCard]}>
@@ -376,8 +527,8 @@ export default function CreateEventScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <AppHeader />
+    <SafeAreaView style={styles.screen} edges={['bottom']}>
+      <TopBar title={screenTitle} onBack={leave} />
       <KeyboardAvoidingView style={partStyles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView style={partStyles.flex} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.page}>
@@ -402,13 +553,17 @@ export default function CreateEventScreen() {
             {/* Header */}
             <View style={styles.headerRow}>
               <View style={styles.headerIcon}>
-                <MaterialIcons name="campaign" size={20} color={colors.white} />
+                <MaterialIcons name={editing ? 'edit' : 'campaign'} size={20} color={colors.white} />
               </View>
               <View style={partStyles.flex}>
                 <Text style={styles.title} accessibilityRole="header">
-                  Create Campus Event
+                  {editing ? 'Edit Your Rally' : 'Create Campus Event'}
                 </Text>
-                <Text style={styles.subtitle}>Spontaneous pickup game, study group, or campus rally? Get the word out to Hokies in seconds.</Text>
+                <Text style={styles.subtitle}>
+                  {editing
+                    ? 'Change what you need, then save. Everyone who signed up is notified about what changed.'
+                    : 'Spontaneous pickup game, study group, or campus rally? Get the word out to Hokies in seconds.'}
+                </Text>
               </View>
             </View>
 
@@ -451,6 +606,7 @@ export default function CreateEventScreen() {
 
             {/* When */}
             <Card>
+              {!editing && (
               <View style={styles.liveBox}>
                 <View style={styles.liveIcon}>
                   <MaterialIcons name="bolt" size={18} color={colors.white} />
@@ -467,6 +623,7 @@ export default function CreateEventScreen() {
                   thumbColor={colors.white}
                 />
               </View>
+              )}
 
               <View style={partStyles.iconLabel}>
                 <MaterialIcons name="calendar-month" size={16} color={colors.maroon} />
@@ -614,6 +771,18 @@ export default function CreateEventScreen() {
               <CardTitle icon="lock-open" color={colors.orange}>
                 Privacy & Campus Visibility
               </CardTitle>
+              {editing ? (
+                <View style={styles.infoBox}>
+                  <MaterialIcons name={form.visibility === 'public' ? 'public' : 'group'} size={20} color={colors.maroon} style={styles.infoIcon} />
+                  <View style={partStyles.flex}>
+                    <Text style={styles.infoTitle}>{form.visibility === 'public' ? 'Public (Campus-wide)' : 'Invite-Only'}</Text>
+                    <Text style={partStyles.noteText}>
+                      Who can see this rally{form.visibility === 'invite_only' ? ' and the guest list' : ''} can&apos;t be changed after it&apos;s published.
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+              <>
               <Text style={partStyles.noteText}>Control who can discover and RSVP to this event.</Text>
               <View style={styles.segment}>
                 <Pressable
@@ -694,6 +863,8 @@ export default function CreateEventScreen() {
                   <FieldError message={errors.invites} />
                 </View>
               )}
+              </>
+              )}
             </Card>
 
             {/* Description + what to bring */}
@@ -753,6 +924,32 @@ export default function CreateEventScreen() {
                 <Text style={styles.bannerText}>{banner.text}</Text>
               </View>
             )}
+            {editing ? (
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Save changes"
+                  accessibilityState={{ disabled: submitting, busy: submitting }}
+                  disabled={submitting}
+                  onPress={saveChanges}
+                  style={[styles.publishButton, submitting && styles.publishButtonBusy]}>
+                  {submitting ? (
+                    <ActivityIndicator color={colors.white} />
+                  ) : (
+                    <>
+                      <MaterialIcons name="save" size={20} color={colors.white} />
+                      <Text style={styles.publishText}>Save Changes</Text>
+                    </>
+                  )}
+                </Pressable>
+                <Text style={styles.draftCaption}>
+                  {original && original.goingCount > 0
+                    ? `${original.goingCount} ${original.goingCount === 1 ? 'person has' : 'people have'} signed up and will be notified about what you change.`
+                    : 'No one has signed up yet.'}
+                </Text>
+              </>
+            ) : (
+            <>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={needsRetry ? 'Retry publishing event' : 'Publish event to campus'}
@@ -779,6 +976,8 @@ export default function CreateEventScreen() {
               <Text style={styles.draftButtonText}>Save as Draft & Exit</Text>
             </Pressable>
             <Text style={styles.draftCaption}>Drafts are kept on this device only until you close the app.</Text>
+            </>
+            )}
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -906,4 +1105,5 @@ const styles = StyleSheet.create({
   primaryButtonText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: colors.white },
   linkButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   linkText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13, color: ui.textMuted },
+  centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
 });

@@ -39,7 +39,7 @@ export function Sheet({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(29,27,26,0.4)' },
+  root: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(17,24,39,0.4)' },
   sheet: {
     maxHeight: '85%',
     backgroundColor: rally.surface,

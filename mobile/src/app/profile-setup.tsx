@@ -8,7 +8,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -22,10 +22,19 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { API_URL, colors } from '@/constants/colors';
-import { getSessionUser } from '@/lib/auth/session';
+import { ApiError, apiJson, authHeaders, photoFile, resolveImageUrl } from '@/lib/api';
+import { clearSession, getSessionUser } from '@/lib/auth/session';
 
-// Used only when nobody is logged in (opening this page directly): Aryan from server/db/seed.sql
-const FALLBACK_USER_ID = '00000000-0000-0000-0000-000000000001';
+// What GET /profiles/me returns
+type ProfileData = {
+  fullName: string;
+  photoUrl: string | null;
+  pronouns: string;
+  year: string;
+  major: string;
+  bio: string;
+  interests: string[];
+};
 
 const PRONOUNS = ['they/them', 'she/her', 'he/him', 'Custom'];
 const YEARS = ['Freshman', 'Sophomore', 'Junior', 'Senior', 'Graduate'];
@@ -44,6 +53,14 @@ const BIO_LIMIT = 160;
 function goBack() {
   if (router.canGoBack()) router.back();
   else router.replace('/events');
+}
+
+// Forgets the login on this device, closes every open screen (so the next person doesn't see this
+// account's events), and goes to Sign up / Log in
+async function logOut() {
+  await clearSession();
+  if (router.canDismiss()) router.dismissAll();
+  router.replace('/auth');
 }
 
 // Profile setup page: photo, name, pronouns, year, major, bio, interests
@@ -65,9 +82,46 @@ export default function ProfileSetupScreen() {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // Photo already on the account (from sign up or an earlier save); a new pick replaces it
+  const [existingPhotoUrl, setExistingPhotoUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  if (!fontsLoaded && !fontError) {
-    return null;
+  // Fill the form with what's already saved (or what was entered at sign up)
+  useEffect(() => {
+    let active = true;
+    apiJson<ProfileData>('/profiles/me')
+      .then((p) => {
+        if (!active) return;
+        setName(p.fullName);
+        setExistingPhotoUrl(p.photoUrl);
+        if (PRONOUNS.includes(p.pronouns)) setPronouns(p.pronouns);
+        else if (p.pronouns) {
+          setPronouns('Custom');
+          setCustomPronouns(p.pronouns);
+        }
+        setYear(p.year);
+        setMajor(p.major);
+        setBio(p.bio);
+        setInterests(p.interests);
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) setError('Please log in to edit your profile.');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if ((!fontsLoaded && !fontError) || loading) {
+    return (
+      <SafeAreaView style={[styles.screen, styles.center, { flex: 1 }]}>
+        <ActivityIndicator color={colors.maroon} />
+      </SafeAreaView>
+    );
   }
 
   // Opens the photo library and saves the chosen photo
@@ -77,6 +131,8 @@ export default function ProfileSetupScreen() {
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.7,
+      // iPhone: hand back a widely supported format (JPEG) instead of HEIC
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
     });
     if (!result.canceled) {
       setPhoto(result.assets[0]);
@@ -94,16 +150,20 @@ export default function ProfileSetupScreen() {
 
   // Checks the form and sends the profile to the server
   async function submitProfile() {
-    if (!photo || name.trim() === '') {
+    if ((!photo && !existingPhotoUrl) || name.trim() === '') {
       setError('Please add a profile photo and your full name.');
       return;
     }
+    // The server knows who you are from your login token, so you have to be logged in
+    if (!(await getSessionUser())) {
+      setError('Please log in first, then come back to set up your profile.');
+      return;
+    }
     setError('');
+    setSaved(false);
     setSaving(true);
 
     const form = new FormData();
-    const userId = (await getSessionUser())?.id ?? FALLBACK_USER_ID;
-    form.append('userId', userId);
     form.append('fullName', name.trim());
     form.append('pronouns', pronouns === 'Custom' ? customPronouns.trim() : pronouns);
     form.append('year', year);
@@ -111,19 +171,20 @@ export default function ProfileSetupScreen() {
     form.append('bio', bio.trim());
     form.append('interests', JSON.stringify(interests));
 
-    // Web and phone attach files differently
-    if (Platform.OS === 'web') {
+    // Only send a photo if a new one was picked (otherwise the server keeps the current one).
+    // Web and phone attach files differently.
+    if (photo && Platform.OS === 'web') {
       form.append('photo', photo.file as File);
-    } else {
-      form.append('photo', {
-        uri: photo.uri,
-        name: photo.fileName ?? 'photo.jpg',
-        type: photo.mimeType ?? 'image/jpeg',
-      } as any);
+    } else if (photo) {
+      form.append('photo', photoFile(photo.uri));
     }
 
     try {
-      const response = await fetch(`${API_URL}/profiles`, { method: 'POST', body: form });
+      const response = await fetch(`${API_URL}/profiles`, { method: 'POST', headers: await authHeaders(), body: form });
+      if (response.status === 401) {
+        setError('Your session expired. Please log in again.');
+        return;
+      }
       if (!response.ok) {
         throw new Error(`Server error ${response.status}`);
       }
@@ -150,27 +211,19 @@ export default function ProfileSetupScreen() {
 
           {/* Header */}
           <View style={styles.headerRow}>
-            <Text style={styles.stepText}>STEP 2 OF 2</Text>
+            <Text style={styles.title}>Edit Profile</Text>
             <View style={styles.verifiedBadge}>
               <MaterialIcons name="verified-user" size={14} color={colors.green} />
               <Text style={styles.verifiedText}>@vt.edu Verified</Text>
             </View>
-          </View>
-          <View style={styles.headerRow}>
-            <Text style={styles.title}>Build Your Profile</Text>
-            <Text style={styles.percentText}>100%</Text>
-          </View>
-          <View style={styles.progressBar}>
-            <View style={[styles.progressHalf, styles.maroonFill]} />
-            <View style={[styles.progressHalf, styles.orangeFill]} />
           </View>
 
           {/* Profile photo */}
           <View style={[styles.card, styles.center]}>
             <Pressable onPress={pickPhoto}>
               <View style={styles.avatar}>
-                {photo ? (
-                  <Image source={{ uri: photo.uri }} style={styles.avatarImage} />
+                {photo || existingPhotoUrl ? (
+                  <Image source={{ uri: photo ? photo.uri : resolveImageUrl(existingPhotoUrl)! }} style={styles.avatarImage} />
                 ) : (
                   <MaterialIcons name="person" size={56} color={colors.maroon} />
                 )}
@@ -187,7 +240,7 @@ export default function ProfileSetupScreen() {
             </Text>
             <Pressable style={styles.uploadButton} onPress={pickPhoto}>
               <MaterialIcons name="upload" size={16} color={colors.orange} />
-              <Text style={styles.uploadText}>Upload File</Text>
+              <Text style={styles.uploadText}>{photo || existingPhotoUrl ? 'Change Photo' : 'Upload File'}</Text>
             </Pressable>
           </View>
 
@@ -303,26 +356,29 @@ export default function ProfileSetupScreen() {
 
           {/* Submit */}
           {error !== '' && <Text style={styles.errorText}>{error}</Text>}
-          {saved ? (
-            <Text style={styles.savedText}>Profile saved! Welcome to Rally VT.</Text>
-          ) : (
-            <Pressable style={styles.submitButton} onPress={submitProfile} disabled={saving}>
-              {saving ? (
-                <ActivityIndicator color={colors.white} />
-              ) : (
-                <>
-                  <Text style={styles.submitText}>Complete Profile & Enter</Text>
-                  <MaterialIcons name="arrow-forward" size={22} color={colors.white} />
-                </>
-              )}
-            </Pressable>
-          )}
+          {saved && <Text style={styles.savedText}>Profile saved!</Text>}
+          <Pressable style={styles.submitButton} onPress={submitProfile} disabled={saving}>
+            {saving ? (
+              <ActivityIndicator color={colors.white} />
+            ) : (
+              <>
+                <Text style={styles.submitText}>Save Changes</Text>
+                <MaterialIcons name="check" size={22} color={colors.white} />
+              </>
+            )}
+          </Pressable>
           <View style={styles.privacyRow}>
             <MaterialIcons name="lock" size={14} color={colors.textMuted} />
             <Text style={styles.privacyText}>
               You can change privacy and display options anytime in Settings.
             </Text>
           </View>
+
+          {/* Log out */}
+          <Pressable style={styles.logoutButton} onPress={logOut} accessibilityRole="button">
+            <MaterialIcons name="logout" size={20} color={colors.red} />
+            <Text style={styles.logoutText}>Log Out</Text>
+          </Pressable>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -610,5 +666,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textMuted,
     textAlign: 'center',
+  },
+  logoutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 24,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: colors.red,
+    backgroundColor: colors.white,
+  },
+  logoutText: {
+    fontFamily: 'PlusJakartaSans_600SemiBold',
+    fontSize: 16,
+    color: colors.red,
   },
 });

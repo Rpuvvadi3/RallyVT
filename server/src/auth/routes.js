@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const path = require('path');
 const db = require('../db');
+const { photoExtension } = require('../uploads');
 const tokens = require('./tokens');
 
 const router = express.Router();
@@ -19,7 +20,7 @@ const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 12);
 const upload = multer({
   storage: multer.diskStorage({
     destination: path.join(__dirname, '..', '..', 'uploads'),
-    filename: (req, file, cb) => cb(null, `avatar-${Date.now()}${path.extname(file.originalname)}`),
+    filename: (req, file, cb) => cb(null, `avatar-${Date.now()}${photoExtension(file)}`),
   }),
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB max
 });
@@ -167,10 +168,13 @@ router.post('/signup', upload.single('photo'), async (req, res) => {
   if (!CLASS_YEARS.includes(classYear)) {
     return res.status(400).json({ error: 'Pick a class year.', code: 'invalid-input' });
   }
+  if (!req.file) {
+    return res.status(400).json({ error: 'Add a profile photo.', code: 'invalid-input' });
+  }
 
   try {
     const passwordHash = await bcrypt.hash(password, 12);
-    const photoUrl = req.file ? `/uploads/${req.file.filename}` : null;
+    const photoUrl = `/uploads/${req.file.filename}`;
     // New email: insert. Existing row without a password (e.g. seeded users): claim it and keep its id
     const { rows } = await db.query(
       `INSERT INTO users (email, password_hash, is_verified, first_name, last_name, class_year, photo_url)

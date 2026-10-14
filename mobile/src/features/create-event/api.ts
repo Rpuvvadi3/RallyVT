@@ -1,6 +1,6 @@
 import { API_URL } from '@/constants/colors';
+import { authHeaders } from '@/lib/api';
 
-import { devAuthHeaders } from './devIdentity';
 import type { EventPayload } from './form';
 
 const TIMEOUT_MS = 15000;
@@ -34,7 +34,7 @@ export async function createEvent(payload: EventPayload): Promise<PublishResult>
   try {
     const response = await fetch(`${API_URL}/events`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...devAuthHeaders() },
+      headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
@@ -67,4 +67,45 @@ export async function createEvent(payload: EventPayload): Promise<PublishResult>
   if (status === 409) return { kind: 'conflict' };
   if (status === 503) return { kind: 'unavailable', message: body?.error ?? 'The events database is not ready.' };
   return { kind: 'failed' };
+}
+
+// ---- Editing an existing event (PATCH /events/:id; server/src/events/browse-routes.js) ----
+
+export type UpdateResult =
+  | { kind: 'saved'; changes: string[]; notifiedCount: number }
+  | { kind: 'invalid'; message: string; fields: Record<string, string> }
+  | { kind: 'refused'; message: string } // not the host, already cancelled, or already ended
+  | { kind: 'unauthorized' }
+  | { kind: 'failed'; message: string };
+
+// Saving the same edit twice is harmless (the second time nothing changes), so failures can simply be retried.
+export async function updateEvent(id: string, payload: EventPayload): Promise<UpdateResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let status: number;
+  let body: any = null;
+  try {
+    const response = await fetch(`${API_URL}/events/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    status = response.status;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+  } catch {
+    return { kind: 'failed', message: "Couldn't reach the server. Check your connection and try again." };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (status === 200 && body?.event) return { kind: 'saved', changes: body.changes ?? [], notifiedCount: body.notifiedCount ?? 0 };
+  if (status === 400) return { kind: 'invalid', message: body?.error ?? 'Some fields need attention.', fields: body?.fields ?? {} };
+  if (status === 401) return { kind: 'unauthorized' };
+  if (status === 403 || status === 404 || status === 409) return { kind: 'refused', message: body?.error ?? "This rally can't be edited." };
+  return { kind: 'failed', message: body?.error ?? 'Something went wrong. Please try again.' };
 }

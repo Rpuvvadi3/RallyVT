@@ -18,7 +18,7 @@ import {
   timeRange,
 } from '@/lib/events/format';
 import { shareEvent } from '@/lib/events/links';
-import { isMine } from '@/lib/events/mock-data';
+import { isMine } from '@/lib/events/is-mine';
 import type { RallyEvent } from '@/lib/events/types';
 
 import { AvatarStack } from './avatar';
@@ -60,7 +60,7 @@ export function EventCard({ event }: { event: RallyEvent }) {
       onPress={() => router.push({ pathname: '/events/[id]', params: { id: event.id } })}>
       <EventCover event={event} style={styles.cover}>
         <LinearGradient
-          colors={['transparent', 'rgba(50,48,47,0.2)', 'rgba(50,48,47,0.8)']}
+          colors={['transparent', 'rgba(30,35,42,0.2)', 'rgba(30,35,42,0.8)']}
           style={StyleSheet.absoluteFill}
         />
         {/* Date chip */}
@@ -248,8 +248,10 @@ export function RsvpButton({
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: rally.surfaceContainerLowest, borderRadius: 12, overflow: 'hidden', ...shadow.sm },
-  cover: { height: 124 },
+  // Border + shadow so white cards stand out from the light gray page. No overflow: 'hidden' here: on iOS it hides
+  // the shadow, so the cover rounds its own top corners instead.
+  card: { backgroundColor: rally.surfaceContainerLowest, borderRadius: 12, borderWidth: 1, borderColor: rally.cardBorder, ...shadow.md },
+  cover: { height: 124, borderTopLeftRadius: 11, borderTopRightRadius: 11 },
   dateChip: {
     position: 'absolute',
     top: 10,

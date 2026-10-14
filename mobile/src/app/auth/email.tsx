@@ -85,7 +85,7 @@ export default function EmailScreen() {
       }>
       <StepProgress
         step={1}
-        label="Verification"
+        label="Your Email"
         right={
           <View style={styles.badge}>
             <MaterialIcons name="verified-user" size={13} color={ac.secondary} />
@@ -114,7 +114,7 @@ export default function EmailScreen() {
           }
         />
         <InputShell focused={focused} error={accountExists}>
-          <MaterialIcons name="alternate-email" size={20} color={ac.primary} style={{ marginLeft: 14 }} />
+          <MaterialIcons name="mail-outline" size={20} color={ac.primary} style={{ marginLeft: 14 }} />
           <TextInput
             value={pid}
             onChangeText={onChangeText}

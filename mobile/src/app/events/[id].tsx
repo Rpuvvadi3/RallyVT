@@ -1,8 +1,8 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AttendeesSheet } from '@/components/events/attendees-sheet';
@@ -11,6 +11,7 @@ import { EventCover } from '@/components/events/event-cover';
 import { MiniMap } from '@/components/events/event-map';
 import { IconButton } from '@/components/events/icon-button';
 import { LiveDot } from '@/components/events/live-dot';
+import { useRefreshOnFocus } from '@/components/events/load-state';
 import { ProgressBar } from '@/components/events/progress-bar';
 import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
@@ -34,7 +35,7 @@ import {
 } from '@/lib/events/format';
 import { openDirections, shareEvent } from '@/lib/events/links';
 import { useHostActions } from '@/lib/events/host-actions';
-import { isMine } from '@/lib/events/mock-data';
+import { isMine } from '@/lib/events/is-mine';
 import type { RallyEvent } from '@/lib/events/types';
 
 function goBack() {
@@ -46,14 +47,38 @@ function goBack() {
 export default function EventDetailsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const event = useEvent(id);
+  const { status, ensureEvent } = useEvents();
+  useRefreshOnFocus(); // e.g. coming back after editing this event
+  const tried = useRef<string | null>(null);
+  const [lookedUp, setLookedUp] = useState<string | null>(null);
+
+  // Not in the list (e.g. just created, or opened from a link): ask the server for this one event
+  useEffect(() => {
+    if (event || status !== 'ready' || tried.current === id) return;
+    tried.current = id;
+    let active = true;
+    ensureEvent(id).finally(() => {
+      if (active) setLookedUp(id);
+    });
+    return () => {
+      active = false;
+    };
+  }, [event, status, id, ensureEvent]);
 
   if (!event) {
+    const searching = status === 'loading' || (status === 'ready' && lookedUp !== id);
     return (
       <View style={styles.screen}>
         <TopBar title="Event Details" showLocation={false} onBack={goBack} />
         <View style={styles.notFound}>
-          <MaterialIcons name="event-busy" size={40} color={rally.onSurfaceVariant} />
-          <Text style={styles.bodyMuted}>We couldn&apos;t find that event.</Text>
+          {searching ? (
+            <ActivityIndicator color={rally.primaryContainer} />
+          ) : (
+            <>
+              <MaterialIcons name="event-busy" size={40} color={rally.onSurfaceVariant} />
+              <Text style={styles.bodyMuted}>We couldn&apos;t find that event.</Text>
+            </>
+          )}
         </View>
       </View>
     );
@@ -63,7 +88,7 @@ export default function EventDetailsScreen() {
 
 function EventDetails({ event }: { event: RallyEvent }) {
   const insets = useSafeAreaInsets();
-  const { join, cancel, toggleSave, acceptInvite, declineInvite, showToast, origin, originIsUser } = useEvents();
+  const { join, cancel, toggleSave, acceptInvite, declineInvite, deleteEvent, showToast, origin, originIsUser } = useEvents();
   const { openEdit } = useHostActions();
   const [showAttendees, setShowAttendees] = useState(false);
   const meta = CATEGORY_META[event.category];
@@ -145,7 +170,7 @@ function EventDetails({ event }: { event: RallyEvent }) {
             <View style={styles.inline}>
               <MaterialIcons name={ended ? 'event' : 'schedule'} size={16} color={rally.tertiaryFixed} />
               <Text style={styles.heroTime}>
-                {fullDate(event.startsAt)} • {ended ? `{cancelled ? 'Cancelled' : 'Ended'} • ${clock(event.startsAt)}` : timeRange(event)}
+                {fullDate(event.startsAt)} • {ended ? `${cancelled ? 'Cancelled' : 'Ended'} • ${clock(event.startsAt)}` : timeRange(event)}
               </Text>
             </View>
           </View>
@@ -384,6 +409,14 @@ function EventDetails({ event }: { event: RallyEvent }) {
           <>
             <View style={styles.actionRow}>
               <IconButton icon="ios-share" label="Share" onPress={() => shareEvent(event)} color={rally.primary} style={styles.inviteBtn} tooltipBelow={false} />
+              <IconButton
+                icon="delete-outline"
+                label="Delete event"
+                onPress={() => deleteEvent(event.id)}
+                color={rally.error}
+                style={[styles.inviteBtn, { backgroundColor: rally.errorContainer }]}
+                tooltipBelow={false}
+              />
               <Pressable
                 onPress={() => openEdit(event.id)}
                 accessibilityRole="button"

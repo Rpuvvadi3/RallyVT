@@ -1,38 +1,72 @@
-# Events: notes for other parts of the app
+# Events: notes for the team
 
-The Events, Campus Map, My Events, and Event Details screens live in `mobile/src/app/events/`.
-They run on mock data in `mobile/src/lib/events/mock-data.ts` until the API exists.
-These are the rules those screens assume, which other features need to follow.
+The Events, Campus Map, My Events, History, and Event Details screens live in `mobile/src/app/events/`.
+They load real data from the server (`GET /events` and friends, below). These are the rules they assume.
+
+## Setup (everyone)
+- `server/.env` needs `DATABASE_URL` **and** `JWT_SECRET` (see `server/.env.example`). Without `JWT_SECRET` the server won't start.
+- Database: run the migrations once for the shared database (already done on Neon: 001, 002, 003, seed.sql).
+- Demo events: `npm run db:run -- db/seed_events.sql` (from `server/`). Safe to re-run: it deletes and recreates only
+  its own demo events (ids `e0000000-...`) with fresh times. Demo hosts/students use fake `demo.*@vt.edu` emails.
+- To see your seeded data, **sign up with your own PID**. Sign up claims the seeded account for your email and keeps
+  its id, so the RSVPs/saves/invites in the seed become yours. Verification codes print in the server terminal for now.
+- Phone testing: the app finds the server at your laptop's IP automatically (`constants/colors.ts`), port 3000.
+
+## Who the user is (one way everywhere)
+- Log in returns a token. The app stores it (`lib/auth/session.ts`) and sends it on every request as
+  `Authorization: Bearer <token>` via `authHeaders()` / `apiJson()` in `mobile/src/lib/api.ts`. **Use these for any new
+  API call.**
+- On the server, `requireAuth` (`server/src/auth/tokens.js`) checks the token and sets `req.userId`. Never take a user id
+  from the request body or a header. `/events`, `/profiles`, and `/auth/me` all use it.
+- The app opens to Events if you're logged in, otherwise to Sign up / Log in (`app/index.tsx`).
+
+## Events API (`server/src/events/`)
+| Route | What it does |
+|---|---|
+| `POST /events` (routes.js) | Create an event (Create Event screen) |
+| `GET /events` (browse-routes.js) | Everything the user can see: upcoming public events, plus anything they host, are going to, saved, or were invited to (past included, for History) |
+| `GET /events/:id` | One event (invite-only ones only for the host, invitees, and people going) |
+| `GET /events/:id/attendees` | Who's going |
+| `POST /events/:id/rsvp` / `DELETE` | Join / cancel. Server checks: not your own event, not cancelled/ended, invite required for invite-only, RSVP deadline, capacity (row lock so two people can't take the last spot). Can't cancel after the event ended (attendance history). |
+| `POST /events/:id/save` / `DELETE` | Bookmark ("interested") |
+| `POST /events/:id/invite/decline` | Decline an invite (removes it; the host isn't notified) |
+| `PATCH /events/:id` | Host edits their event (same body as `POST /events`). Visibility and invites can't change; capacity can't go below the number going; a start time that didn't move may be past (live rallies can be edited); no edits once ended or cancelled. Returns `{ event, changes, notifiedCount }`. |
+| `DELETE /events/:id` | Host deletes their event. It's kept as `status = 'cancelled'` so guests see "cancelled" instead of it vanishing. Returns `{ event, notifiedCount }`. |
+
+Events come back in the app's `RallyEvent` shape (`mobile/src/lib/events/types.ts`), including `isHost`, `isGoing`,
+`isSaved`, `isInvited`. `savedCount` and `invitedCount` are only filled in for the host.
 
 ## Create Event
-- **Create / Edit Event is a teammate's screen.** Every Create and Edit button in the events screens goes through `mobile/src/lib/events/host-actions.ts`. When your screen is merged, change the two functions there to open it (pass the event id for edit) and every button works.
-- Please include: cancel event (sets `status = 'cancelled'`; people going still see it as cancelled), and no editing once an event has ended. Capacity can't go below the number of people already going.
-- Hosts set an optional **cancel deadline** (`events.cancel_deadline`). If it's empty, guests can cancel until the event starts. It can't be later than `starts_at`.
-- Hosts can set when people **stop being able to join** (`rsvp_deadline`). If it's empty, people can join until the event ends. After the deadline, the event still shows in Happening Now, but it says "RSVPs closed".
-- Hosts can set a capacity, which can be left blank for unlimited spots.
+- The + button and "Create a Rally" open the Create Event screen (`app/create-event.tsx`). All Create/Edit buttons go
+  through `mobile/src/lib/events/host-actions.ts`.
+- **Edit:** `/create-event?edit=<id>` is the same screen in edit mode (prefilled from the event; Save Changes calls
+  `PATCH`). No drafts or "Happening Right Now" while editing, and visibility is shown locked.
+- **Delete:** the trash button on the host's Event Details. An "are you sure?" popup says how many people signed up,
+  then `DELETE` (store action `deleteEvent`).
+- **Notifications for edit/delete:** `server/src/notifications/notify.js` `notifyParticipants()` is a stub that only
+  logs who would be told (everyone going). Whoever builds notifications replaces the log with real delivery.
+- **Not done yet:** the **cancel deadline** / **RSVP deadline** fields (the columns exist; the form doesn't set them yet).
+- Cancel deadline (`events.cancel_deadline`): empty = guests can cancel until it starts; can't be after `starts_at`.
+- RSVP deadline (`rsvp_deadline`): empty = people can join until it ends. After it, the event still shows in Happening
+  Now with "RSVPs closed".
 
 ## Invite-only events
-- Set with `visibility = 'invite_only'`; who's invited lives in `event_invites`. Picking invitees belongs in the Create / Edit Event form.
-- Invite-only events **never** appear in Events or on the map. Invitations show at the top of the invitee's My Events → Upcoming with Accept / Decline.
-- Accepting = RSVPing (same capacity and deadline rules). Declining deletes the invite row; the host isn't notified.
-- Only the host can share an invite-only event. Guests can't save or share it.
-- After the event, it moves to History like any other event. In the app it's shown with a purple accent plus a lock + "Invite only" label.
+- `visibility = 'invite_only'`; who's invited is in `event_invites` (Create Event picks invitees by PID/email).
+- They **never** appear in Events or on the map. Invitations show in My Events → Invites with Accept / Decline.
+- Accepting = RSVPing (same capacity and deadline rules). Only the host can share it; guests can't save or share it.
+- After the event it moves to History. Shown with a purple accent plus a lock + "Invite only" label.
+
+## RSVPs
+- An RSVP is yes or no: a row in `event_rsvps` = going. No "maybe". **Interested = saved** (`event_saves`).
+- There is no check-in. RSVP = attendance: going to an event that happened = attended it.
+- Cancelling after the host's cancel deadline: not decided yet. For now it's allowed with a warning.
 
 ## Event chat / Messages
-- When an event ends, its chat **closes**. After that it's read-only: no new messages, no edits, no deletes.
-- People who attended can still open the chat history from the event's details page. The button there says "View History" and is a placeholder for now.
+- When an event ends, its chat closes and becomes read-only. The details page has a "View History" placeholder.
 - Hosts don't get notified when someone joins or cancels.
 
-## RSVPs (backend)
-- An RSVP is just yes or no: one row in `event_rsvps` means the person is going. There is no "maybe". **Interested = saved** (`event_saves`).
-- Once an event has ended, its RSVP rows are **attendance history**. The API must not delete them, and the app has no way to.
-- There is no check-in. RSVP = attendance: if you were going and the event happened, it counts as attended.
-- Capacity and deadlines need to be checked on the server too, not just in the app.
-- Cancelling after the cancel deadline: the process isn't decided yet. For now the app allows it, with a warning.
-
-## Friends
-- "Friends going" uses placeholder data. It needs a friends/connections table that doesn't exist yet.
-
-## Navigation
-- The bottom tab bar inside the events screens (`components/events/bottom-nav.tsx`) is temporary. It should be replaced by the app-wide tabs when the home page is built.
-- Create Event, Messages, Profile, and Notifications show "coming soon" until those screens are merged in.
+## Not built yet
+- Friends ("Marcus and Sarah are going"): needs a friends table; the API sends `friendsGoing: []` for now.
+- Log out button (`clearSession()` exists in `lib/auth/session.ts`).
+- Real verification emails (codes print in the server terminal).
+- The events screens' bottom tab bar is temporary until the app-wide home page / tabs exist.
