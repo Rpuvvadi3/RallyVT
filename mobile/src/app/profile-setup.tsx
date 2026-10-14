@@ -6,6 +6,7 @@ import {
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
 import {
@@ -38,6 +39,12 @@ const INTERESTS = [
   { label: 'Board Games', icon: 'casino' },
 ] as const;
 const BIO_LIMIT = 160;
+
+// Goes to the previous page, or to Events if this page was opened directly
+function goBack() {
+  if (router.canGoBack()) router.back();
+  else router.replace('/events');
+}
 
 // Profile setup page: photo, name, pronouns, year, major, bio, interests
 export default function ProfileSetupScreen() {
@@ -133,6 +140,14 @@ export default function ProfileSetupScreen() {
     <SafeAreaView style={styles.screen}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.page}>
+          <Pressable
+            style={styles.backButton}
+            onPress={goBack}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <MaterialIcons name="arrow-back" size={22} color={colors.textDark} />
+          </Pressable>
+
           {/* Header */}
           <View style={styles.headerRow}>
             <Text style={styles.stepText}>STEP 2 OF 2</Text>
@@ -331,6 +346,14 @@ const styles = StyleSheet.create({
     maxWidth: 480,
     alignSelf: 'center',
     gap: 12,
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.card,
   },
   headerRow: {
     flexDirection: 'row',
