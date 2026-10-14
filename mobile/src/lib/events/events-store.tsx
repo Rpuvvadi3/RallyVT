@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Dialog, type DialogOptions } from '@/components/events/dialog';
+import { ShareSheetHost } from '@/components/events/share-sheet';
 import { Toast } from '@/components/events/toast';
 import { ApiError, apiJson } from '@/lib/api';
 import { clearSession } from '@/lib/auth/session';
@@ -364,6 +365,8 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       {children}
       {toast && <Toast key={toast.key} message={toast.message} />}
       {dialog && <Dialog {...dialog} onClose={closeDialog} />}
+      <ShareSheetHost />
+
     </EventsContext.Provider>
   );
 }
