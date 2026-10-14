@@ -28,6 +28,10 @@ export const rally = {
   inverseOnSurface: '#f5efed',
   outlineVariant: '#dcc0c4',
   error: '#ba1a1a',
+  errorContainer: '#ffdad6',
+  // Invite-only events (always paired with a lock icon + label, never color alone)
+  invite: '#5B4B8A',
+  inviteTint: '#EEEAF7',
   white: '#ffffff',
 };
 

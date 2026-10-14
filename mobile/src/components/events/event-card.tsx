@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fonts, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
+import { useHostActions } from '@/lib/events/host-actions';
 import {
   CATEGORY_META,
   clockParts,
@@ -17,6 +18,7 @@ import {
   timeRange,
 } from '@/lib/events/format';
 import { shareEvent } from '@/lib/events/links';
+import { isMine } from '@/lib/events/mock-data';
 import type { RallyEvent } from '@/lib/events/types';
 
 import { AvatarStack } from './avatar';
@@ -166,7 +168,12 @@ export function EventCard({ event }: { event: RallyEvent }) {
         )}
 
         <View style={styles.footer}>
-          {going ? (
+          {isMine(event) ? (
+            <View style={[styles.inline, { flex: 1 }]}>
+              <MaterialIcons name="star" size={16} color={rally.secondary} />
+              <Text style={[styles.strongLabel, { color: rally.secondary }]}>You&apos;re hosting • {event.savedCount} saved</Text>
+            </View>
+          ) : going ? (
             <View style={[styles.inline, { flex: 1 }]}>
               <MaterialIcons name="check-circle" size={16} color={rally.liveEmerald} />
               <Text style={[styles.strongLabel, { color: rally.liveEmerald }]}>You&apos;re going</Text>
@@ -179,14 +186,32 @@ export function EventCard({ event }: { event: RallyEvent }) {
               </Text>
             </View>
           )}
-          <RsvpButton
-            going={going}
-            disabledLabel={full ? 'Full' : closed ? 'Closed' : null}
-            onJoin={() => join(event.id)}
-            onCancel={() => cancel(event.id)}
-          />
+          {isMine(event) ? (
+            <EditButton id={event.id} />
+          ) : (
+            <RsvpButton
+              going={going}
+              disabledLabel={full ? 'Full' : closed ? 'Closed' : null}
+              onJoin={() => join(event.id)}
+              onCancel={() => cancel(event.id)}
+            />
+          )}
         </View>
       </View>
+    </Pressable>
+  );
+}
+
+// Shown in place of the RSVP button on events the user is hosting
+export function EditButton({ id }: { id: string }) {
+  const { openEdit } = useHostActions();
+  return (
+    <Pressable
+      onPress={() => openEdit(id)}
+      accessibilityRole="button"
+      style={({ pressed }) => [styles.rsvpBtn, styles.rsvpBtnCancel, pressed && { transform: [{ scale: 0.96 }] }]}>
+      <MaterialIcons name="edit" size={15} color={rally.primary} />
+      <Text style={[styles.rsvpText, { color: rally.primary }]}>Edit</Text>
     </Pressable>
   );
 }

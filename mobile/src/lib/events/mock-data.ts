@@ -38,7 +38,7 @@ const hosts: Record<string, EventHost> = {
   chris: { id: 'h5', fullName: 'Chris Alvarez', year: 'Senior', major: 'Communication', photoUrl: null, hostedCount: 11 },
   priya: { id: 'h6', fullName: 'Priya Natarajan', year: 'Junior', major: 'Art', photoUrl: null, hostedCount: 4 },
   // The current user, for events they hosted
-  me: { id: CURRENT_USER_ID, fullName: 'Raaga Puvvadi', year: 'Junior', major: 'CS', photoUrl: null, hostedCount: 2 },
+  me: { id: CURRENT_USER_ID, fullName: 'Raaga Puvvadi', year: 'Junior', major: 'CS', photoUrl: null, hostedCount: 3 },
 };
 
 const friends: Record<string, Person> = {
@@ -46,6 +46,14 @@ const friends: Record<string, Person> = {
   sarah: { id: 'f2', fullName: 'Sarah Jenkins', photoUrl: IMG.sarah, year: 'Senior', major: 'Biology' },
   aisha: { id: 'f3', fullName: 'Aisha Zaman', photoUrl: null, year: 'Sophomore', major: 'Finance' },
 };
+
+// The current user as a host (for events they create)
+export const ME_HOST = hosts.me;
+
+// TODO: compare against the logged-in user once login is built
+export function isMine(e: RallyEvent) {
+  return e.host.id === CURRENT_USER_ID;
+}
 
 const TORG_BRIDGE = { latitude: 37.2299, longitude: -80.4202 };
 
@@ -57,9 +65,9 @@ const base = {
   status: 'active',
   friendsGoing: [],
   isGoing: false,
-  myCheckedIn: false,
   isSaved: false,
-  checkedInCount: 0,
+  isInvited: false,
+  invitedCount: 0,
   savedCount: 0,
   coverImageUrl: null,
   locationDetails: null,
@@ -108,7 +116,6 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: null,
     host: hosts.tyler,
     goingCount: 18,
-    checkedInCount: 14,
     savedCount: 3,
     friendsGoing: [friends.aisha],
   },
@@ -129,7 +136,6 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: 10,
     host: hosts.maya,
     goingCount: 8,
-    checkedInCount: 8,
     savedCount: 2,
   },
   {
@@ -354,6 +360,88 @@ export const MOCK_EVENTS: RallyEvent[] = [
     goingCount: 58,
     savedCount: 40,
   },
+  {
+    ...base,
+    id: 'e16',
+    title: 'Pickleball Doubles Mixer',
+    description: 'Rotate partners every game. All levels, paddles provided.',
+    category: 'sports',
+    tags: ['Pickleball', 'Doubles'],
+    startsAt: slot(24 * 4 + 3),
+    endsAt: slot(24 * 4 + 5),
+    cancelDeadline: slot(24 * 3 + 3),
+    locationName: 'McComas Hall Outdoor Courts',
+    locationDetails: 'Courts 3 & 4',
+    latitude: 37.2206,
+    longitude: -80.4225,
+    capacity: 16,
+    host: hosts.me,
+    goingCount: 6,
+    savedCount: 7,
+  },
+  // Invite-only events: never shown in Events or the map, only to people invited
+  {
+    ...base,
+    id: 'i1',
+    title: "Priya's Birthday Picnic",
+    description: 'Cake, frisbee, and good company on the lawn. Bring a blanket!',
+    category: 'social',
+    tags: ['Birthday'],
+    visibility: 'invite_only',
+    startsAt: slot(24 * 2 + 4),
+    endsAt: slot(24 * 2 + 7),
+    locationName: 'Drillfield',
+    locationDetails: 'Near Burruss Hall steps',
+    latitude: 37.2262,
+    longitude: -80.4232,
+    capacity: 25,
+    host: hosts.priya,
+    goingCount: 11,
+    invitedCount: 24,
+    friendsGoing: [friends.sarah],
+    isInvited: true,
+  },
+  {
+    ...base,
+    id: 'i2',
+    title: 'Capstone Team Dinner',
+    description: 'End-of-sprint dinner. Reservation is under Jordan.',
+    category: 'food',
+    tags: ['Capstone'],
+    visibility: 'invite_only',
+    startsAt: slot(30),
+    endsAt: slot(32),
+    cancelDeadline: slot(20),
+    locationName: 'Owens Food Court',
+    locationDetails: 'Back room',
+    latitude: 37.2268,
+    longitude: -80.4185,
+    capacity: 6,
+    host: hosts.jordan,
+    goingCount: 5,
+    invitedCount: 6,
+    isInvited: true,
+    isGoing: true,
+  },
+  {
+    ...base,
+    id: 'i3',
+    title: 'Study Group Potluck',
+    description: 'Everyone brings a dish. Celebrating the end of midterms.',
+    category: 'food',
+    visibility: 'invite_only',
+    startsAt: slot(-24 * 5),
+    locationName: 'Pritchard Hall',
+    locationDetails: '1st Floor Lounge',
+    latitude: 37.2236,
+    longitude: -80.4196,
+    capacity: 12,
+    host: hosts.maya,
+    goingCount: 10,
+    invitedCount: 12,
+    isInvited: true,
+    isGoing: true,
+  },
   // Past events
   {
     ...base,
@@ -369,9 +457,7 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: null,
     host: hosts.chris,
     goingCount: 120,
-    checkedInCount: 104,
     isGoing: true,
-    myCheckedIn: true,
   },
   {
     ...base,
@@ -385,9 +471,7 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: null,
     host: hosts.maya,
     goingCount: 22,
-    checkedInCount: 20,
     isGoing: true,
-    myCheckedIn: true,
   },
   {
     ...base,
@@ -402,9 +486,7 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: null,
     host: hosts.chris,
     goingCount: 300,
-    checkedInCount: 260,
     isGoing: true,
-    myCheckedIn: true,
   },
   {
     ...base,
@@ -420,7 +502,6 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: 15,
     host: hosts.maya,
     goingCount: 15,
-    checkedInCount: 13,
     isSaved: true,
   },
   // Events the current user hosted
@@ -438,7 +519,6 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: 16,
     host: hosts.me,
     goingCount: 14,
-    checkedInCount: 12,
   },
   {
     ...base,
@@ -454,7 +534,6 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: 12,
     host: hosts.me,
     goingCount: 9,
-    checkedInCount: 9,
   },
   // Attended last semester (counts toward the total but not "this semester")
   {
@@ -470,9 +549,7 @@ export const MOCK_EVENTS: RallyEvent[] = [
     capacity: null,
     host: hosts.tyler,
     goingCount: 20,
-    checkedInCount: 18,
     isGoing: true,
-    myCheckedIn: true,
   },
 ];
 

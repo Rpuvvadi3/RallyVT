@@ -40,10 +40,10 @@ export type RallyEvent = {
   status: 'active' | 'cancelled';
   host: EventHost; // joined from profiles
   goingCount: number; // computed: count of event_rsvps rows
-  checkedInCount: number; // computed: rsvps with checked_in_at set
   savedCount: number; // computed: count of event_saves rows (for the host)
   friendsGoing: Person[]; // computed for the current user (placeholder until friends exist)
   isGoing: boolean; // current user has an event_rsvps row
-  myCheckedIn: boolean; // current user's checked_in_at is set
   isSaved: boolean; // current user has an event_saves row
+  isInvited: boolean; // current user has an event_invites row (invite-only events)
+  invitedCount: number; // computed: event_invites rows (shown to the host)
 };

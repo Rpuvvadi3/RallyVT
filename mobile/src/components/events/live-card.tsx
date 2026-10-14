@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { fonts, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { CATEGORY_META, rsvpClosed, spotsLeft } from '@/lib/events/format';
+import { isMine } from '@/lib/events/mock-data';
 import type { RallyEvent } from '@/lib/events/types';
 
 import { LiveDot } from './live-dot';
@@ -21,12 +22,12 @@ export function liveSearchFields(e: RallyEvent) {
 // Joinable events first, then ones that stopped taking RSVPs
 export function liveOrder(a: RallyEvent, b: RallyEvent) {
   const closed = (e: RallyEvent) => !e.isGoing && (rsvpClosed(e) || spotsLeft(e) === 0);
-  return Number(closed(a)) - Number(closed(b)) || b.checkedInCount - a.checkedInCount;
+  return Number(closed(a)) - Number(closed(b)) || b.goingCount - a.goingCount;
 }
 
 // Maroon "Happening Now" card in the carousel at the top of the Events tab
 export function LiveCard({ event, width }: { event: RallyEvent; width: number }) {
-  const { toggleCheckIn, join } = useEvents();
+  const { join } = useEvents();
   const closed = rsvpClosed(event);
   const full = spotsLeft(event) === 0;
 
@@ -48,7 +49,7 @@ export function LiveCard({ event, width }: { event: RallyEvent; width: number })
           </View>
           <View style={styles.thereChip}>
             <MaterialIcons name="group" size={13} color={rally.tertiaryFixed} />
-            <Text style={styles.thereText}>{event.checkedInCount} there</Text>
+            <Text style={styles.thereText}>{event.goingCount} going</Text>
           </View>
         </View>
         <Text style={styles.title} numberOfLines={2}>
@@ -60,15 +61,16 @@ export function LiveCard({ event, width }: { event: RallyEvent; width: number })
           </Text>
         )}
         <View style={styles.actions}>
-          {event.isGoing ? (
-            // Only people who RSVP'd can check in
-            <Pressable
-              onPress={() => toggleCheckIn(event.id)}
-              accessibilityRole="button"
-              style={[styles.hereBtn, event.myCheckedIn && { backgroundColor: rally.liveEmerald }]}>
-              <MaterialIcons name="pin-drop" size={15} color={rally.white} />
-              <Text style={styles.hereText}>{event.myCheckedIn ? 'Checked In ✓' : "I'm Here"}</Text>
-            </Pressable>
+          {isMine(event) ? (
+            <View style={styles.closedChip}>
+              <MaterialIcons name="star" size={14} color={rally.primaryFixed} />
+              <Text style={styles.closedText}>You&apos;re hosting</Text>
+            </View>
+          ) : event.isGoing ? (
+            <View style={styles.closedChip}>
+              <MaterialIcons name="check-circle" size={14} color={rally.tertiaryFixed} />
+              <Text style={[styles.closedText, { color: rally.tertiaryFixed }]}>You&apos;re going</Text>
+            </View>
           ) : closed || full ? (
             <View style={styles.closedChip}>
               <MaterialIcons name="lock-clock" size={14} color={rally.primaryFixed} />
@@ -116,16 +118,6 @@ const styles = StyleSheet.create({
   title: { ...type.headlineSm, color: rally.white },
   desc: { ...type.bodyMd, fontSize: 13, color: rally.primaryFixed },
   actions: { flexDirection: 'row', gap: 8, marginTop: 'auto' },
-  hereBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-  },
-  hereText: { ...type.labelMd, color: rally.white },
   joinBtn: {
     flexDirection: 'row',
     alignItems: 'center',

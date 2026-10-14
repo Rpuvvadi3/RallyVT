@@ -68,14 +68,11 @@ function allowedDays(f: EventFilters, today: Date): number[] | null {
   }
 }
 
-function overlaps(e: RallyEvent, from: number, to: number) {
-  return startTime(e) < to && endTime(e) > from;
-}
-
 function matchesWhen(e: RallyEvent, f: EventFilters, today: Date) {
   let days = allowedDays(f, today);
   if (!f.time) {
-    return days ? days.some((d) => overlaps(e, d, d + DAY)) : true;
+    // Day only: events that start that day (so tonight's late event doesn't show up under "Tomorrow")
+    return days ? days.some((d) => startTime(e) >= d && startTime(e) < d + DAY) : true;
   }
   // With a time: the event must be going on at that time on one of the allowed days.
   // For "any day", check the days the event touches.

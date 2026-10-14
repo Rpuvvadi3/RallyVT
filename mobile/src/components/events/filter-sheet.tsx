@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-nat
 
 import { GUTTER, rally, type } from '@/constants/event-theme';
 import {
+  dateKey,
   DEFAULT_FILTERS,
   nextHalfHour,
   SIZE_OPTIONS,
@@ -14,9 +15,8 @@ import {
 } from '@/lib/events/filters';
 import type { IconName } from '@/lib/events/format';
 
-import { Calendar } from './calendar';
 import { Sheet } from './sheet';
-import { TimePicker } from './time-picker';
+import { Wheel } from './wheel-picker';
 
 const DAY_OPTIONS: { value: DayFilter; label: string }[] = [
   { value: 'any', label: 'Any day' },
@@ -77,10 +77,10 @@ export function FilterSheet({ visible, initial, onApply, onClose, countFor, orig
               icon="calendar-month"
               label={pickedDate ?? 'Pick a date'}
               active={draft.day === 'date'}
-              onPress={() => set({ day: 'date', date: draft.date })}
+              onPress={() => set({ day: 'date', date: draft.date ?? dateKey(new Date()) })}
             />
           </View>
-          {draft.day === 'date' && <Calendar value={draft.date} onChange={(key) => set({ date: key })} />}
+          {draft.day === 'date' && <DateWheels value={draft.date ?? dateKey(new Date())} onChange={(key) => set({ date: key })} />}
         </Section>
 
         <Section title="Happening at" hint="Events going on at that time, even if they started earlier">
@@ -93,7 +93,7 @@ export function FilterSheet({ visible, initial, onApply, onClose, countFor, orig
               onPress={() => draft.time == null && set({ time: nextHalfHour() })}
             />
           </View>
-          {draft.time != null && <TimePicker value={draft.time} onChange={(time) => set({ time })} />}
+          {draft.time != null && <TimeWheels value={draft.time} onChange={(time) => set({ time })} />}
         </Section>
 
         <Section title="Distance" hint={`Walking time from ${originLabel}`}>
@@ -117,6 +117,74 @@ export function FilterSheet({ visible, initial, onApply, onClose, countFor, orig
         {showHideLive && <ToggleRow label="Hide Happening Now" value={draft.hideLive} onChange={(v) => set({ hideLive: v })} />}
       </ScrollView>
     </Sheet>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+// Next 12 months for the month wheel, as 'YYYY-MM'
+const MONTH_ITEMS = Array.from({ length: 12 }, (_, i) => {
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + i);
+  return { value: `${d.getFullYear()}-${pad(d.getMonth() + 1)}`, label: d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) };
+});
+
+// Days 1..last for that month (28/29 in February, 30 or 31 otherwise). Every month starts at 1 so a
+// day stays on the same row when the month changes. Days already past this month are greyed out.
+function daysIn(monthKey: string) {
+  const [y, m] = monthKey.split('-').map(Number);
+  const count = new Date(y, m, 0).getDate();
+  const now = new Date();
+  const firstOpen = y === now.getFullYear() && m === now.getMonth() + 1 ? now.getDate() : 1;
+  return Array.from({ length: count }, (_, i) => {
+    const day = i + 1;
+    const weekday = new Date(y, m - 1, day).toLocaleDateString('en-US', { weekday: 'short' });
+    return { value: day, label: `${weekday} ${day}`, disabled: day < firstOpen };
+  });
+}
+
+// Month + day wheels side by side. value/onChange use 'YYYY-MM-DD'.
+function DateWheels({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [y, m, d] = value.split('-').map(Number);
+  const monthKey = `${y}-${pad(m)}`;
+  const days = daysIn(monthKey);
+  // Keep the day inside that month and not before today
+  const clamp = (day: number, list: { value: number; disabled?: boolean }[]) => {
+    const open = list.filter((x) => !x.disabled);
+    return Math.min(Math.max(day, open[0].value), open[open.length - 1].value);
+  };
+  const day = clamp(d, days);
+  // Switching to a shorter month moves e.g. the 31st to that month's last day
+  const emit = (mk: string, dd: number) => onChange(`${mk}-${pad(clamp(dd, daysIn(mk)))}`);
+  return (
+    <View style={[styles.wheelBox, styles.timeRow]}>
+      <Wheel inRow label="Month" items={MONTH_ITEMS} value={monthKey} onChange={(mk) => emit(mk, day)} />
+      <Wheel inRow label="Day" items={days} value={day} onChange={(dd) => emit(monthKey, dd)} />
+    </View>
+  );
+}
+const HOUR_ITEMS = Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
+const MINUTE_ITEMS = Array.from({ length: 12 }, (_, i) => ({ value: i * 5, label: String(i * 5).padStart(2, '0') }));
+const PERIOD_ITEMS = [
+  { value: 'AM', label: 'AM' },
+  { value: 'PM', label: 'PM' },
+];
+
+// Hour / minute / AM-PM wheels side by side. value/onChange use 24h 'HH:MM'.
+function TimeWheels({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [h24, minute] = value.split(':').map(Number);
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const hour12 = h24 % 12 || 12;
+  const emit = (hour: number, min: number, p: string) =>
+    onChange(`${pad((hour % 12) + (p === 'PM' ? 12 : 0))}:${pad(min)}`);
+  return (
+    <View style={[styles.wheelBox, styles.timeRow]}>
+      <Wheel inRow label="Hour" items={HOUR_ITEMS} value={hour12} onChange={(h) => emit(h, minute - (minute % 5), period)} />
+      <Text style={styles.colon}>:</Text>
+      <Wheel inRow label="Minute" items={MINUTE_ITEMS} value={minute - (minute % 5)} onChange={(m) => emit(hour12, m, period)} />
+      <Wheel inRow label="AM or PM" items={PERIOD_ITEMS} value={period} onChange={(p) => emit(hour12, minute - (minute % 5), p)} />
+    </View>
   );
 }
 
@@ -179,6 +247,9 @@ const styles = StyleSheet.create({
   },
   chipActive: { backgroundColor: rally.primaryContainer, borderColor: rally.primaryContainer },
   chipText: { ...type.labelMd, color: rally.onSurface },
+  wheelBox: { backgroundColor: rally.surfaceContainerLowest, borderRadius: 12, paddingHorizontal: 8 },
+  timeRow: { flexDirection: 'row', alignItems: 'center' },
+  colon: { ...type.headlineSm, color: rally.primary },
   toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   toggleLabel: { ...type.bodyMd, color: rally.onSurface, flex: 1 },
   footer: {

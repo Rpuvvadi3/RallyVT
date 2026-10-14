@@ -14,6 +14,7 @@ import { ProgressBar } from '@/components/events/progress-bar';
 import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
+import { useHostActions } from '@/lib/events/host-actions';
 import { activeFilterCount, applyFilters, DEFAULT_FILTERS, type EventFilters } from '@/lib/events/filters';
 import {
   CATEGORY_META,
@@ -31,6 +32,7 @@ import {
 } from '@/lib/events/format';
 import { openDirections } from '@/lib/events/links';
 import { groupByLocation, inBounds, type Bounds } from '@/lib/events/map-groups';
+import { isMine } from '@/lib/events/mock-data';
 import type { EventCategory, RallyEvent } from '@/lib/events/types';
 
 type Category = 'all' | 'live' | EventCategory;
@@ -57,7 +59,8 @@ export default function CampusMapScreen() {
   const [center, setCenter] = useState<{ coords: Coords; key: number } | null>(null);
 
   const now = Date.now();
-  const upcoming = events.filter((e) => e.status === 'active' && !isPast(e, now));
+  // Invite-only events never show on the map
+  const upcoming = events.filter((e) => e.status === 'active' && e.visibility === 'public' && !isPast(e, now));
   const liveCount = upcoming.filter((e) => isLive(e, now)).length;
   const categories = [...new Set(upcoming.map((e) => e.category))];
 
@@ -282,6 +285,7 @@ function PreviewCard({
   onClose: () => void;
 }) {
   const { join, cancel, origin, originIsUser } = useEvents();
+  const { openEdit } = useHostActions();
   const live = isLive(event);
   const left = spotsLeft(event);
   const going = event.isGoing;
@@ -349,7 +353,7 @@ function PreviewCard({
                 {event.friendsGoing.length > 0 && <AvatarStack people={event.friendsGoing} size={20} />}
                 <Text style={styles.muted}>
                   <Text style={{ fontFamily: fonts.semiBold, color: rally.onSurface }}>
-                    {live ? `${event.checkedInCount} checked in` : `${event.goingCount} going`}
+                    {event.goingCount} going
                   </Text>
                   {event.friendsGoing.length > 0 &&
                     ` • ${event.friendsGoing.length} ${event.friendsGoing.length === 1 ? 'friend' : 'friends'}`}
@@ -363,21 +367,31 @@ function PreviewCard({
           </View>
 
           <View style={styles.actions}>
-            <Pressable
-              disabled={blocked}
-              onPress={() => (going ? cancel(event.id) : join(event.id))}
-              accessibilityRole="button"
-              style={[
-                styles.actionBtn,
-                going
-                  ? { backgroundColor: rally.surfaceContainerLowest, borderWidth: 1.5, borderColor: rally.primary }
-                  : { backgroundColor: blocked ? rally.surfaceDim : rally.primaryContainer },
-              ]}>
-              <MaterialIcons name={going ? 'event-busy' : 'add-circle'} size={18} color={going ? rally.primary : rally.white} />
-              <Text style={[styles.actionText, { color: going ? rally.primary : rally.white }]}>
-                {going ? 'Cancel RSVP' : blocked ? (left === 0 ? 'Full' : 'Closed') : 'Quick RSVP'}
-              </Text>
-            </Pressable>
+            {isMine(event) ? (
+              <Pressable
+                onPress={() => openEdit(event.id)}
+                accessibilityRole="button"
+                style={[styles.actionBtn, { backgroundColor: rally.surfaceContainerLowest, borderWidth: 1.5, borderColor: rally.primary }]}>
+                <MaterialIcons name="edit" size={18} color={rally.primary} />
+                <Text style={[styles.actionText, { color: rally.primary }]}>Edit</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                disabled={blocked}
+                onPress={() => (going ? cancel(event.id) : join(event.id))}
+                accessibilityRole="button"
+                style={[
+                  styles.actionBtn,
+                  going
+                    ? { backgroundColor: rally.surfaceContainerLowest, borderWidth: 1.5, borderColor: rally.primary }
+                    : { backgroundColor: blocked ? rally.surfaceDim : rally.primaryContainer },
+                ]}>
+                <MaterialIcons name={going ? 'event-busy' : 'add-circle'} size={18} color={going ? rally.primary : rally.white} />
+                <Text style={[styles.actionText, { color: going ? rally.primary : rally.white }]}>
+                  {going ? 'Cancel RSVP' : blocked ? (left === 0 ? 'Full' : 'Closed') : 'Quick RSVP'}
+                </Text>
+              </Pressable>
+            )}
             <Pressable
               onPress={() => openDirections(event)}
               accessibilityRole="button"

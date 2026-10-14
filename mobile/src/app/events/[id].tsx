@@ -33,6 +33,8 @@ import {
   walkMinutes,
 } from '@/lib/events/format';
 import { openDirections, shareEvent } from '@/lib/events/links';
+import { useHostActions } from '@/lib/events/host-actions';
+import { isMine } from '@/lib/events/mock-data';
 import type { RallyEvent } from '@/lib/events/types';
 
 function goBack() {
@@ -61,11 +63,18 @@ export default function EventDetailsScreen() {
 
 function EventDetails({ event }: { event: RallyEvent }) {
   const insets = useSafeAreaInsets();
-  const { join, cancel, toggleSave, toggleCheckIn, showToast, origin, originIsUser } = useEvents();
+  const { join, cancel, toggleSave, acceptInvite, declineInvite, showToast, origin, originIsUser } = useEvents();
+  const { openEdit } = useHostActions();
   const [showAttendees, setShowAttendees] = useState(false);
   const meta = CATEGORY_META[event.category];
   const live = isLive(event);
-  const ended = isPast(event);
+  const cancelled = event.status === 'cancelled';
+  const hosting = isMine(event);
+  const invite = event.visibility === 'invite_only';
+  const pendingInvite = invite && event.isInvited && !event.isGoing && !hosting;
+  // Only the host can share an invite-only rally; guests can't save or pass it on
+  // Cancelled events are read-only, like ended ones
+  const ended = isPast(event) || cancelled;
   const left = spotsLeft(event);
   const going = event.isGoing;
   const full = left === 0 && !going;
@@ -101,11 +110,12 @@ function EventDetails({ event }: { event: RallyEvent }) {
           <View style={styles.heroTop}>
             <View style={styles.glassPill}>
               {live && <LiveDot />}
-              <Text style={styles.glassPillText}>{live ? 'Happening Now' : ended ? 'Ended' : dayLabel(event.startsAt)}</Text>
+              <Text style={styles.glassPillText}>{live && !cancelled ? 'Happening Now' : cancelled ? 'Cancelled' : ended ? 'Ended' : dayLabel(event.startsAt)}</Text>
               {!ended && <Text style={styles.glassPillSub}>• {clock(event.startsAt)}</Text>}
             </View>
             {!ended && (
               <View style={styles.heroBtns}>
+                {!hosting && !invite && (
                 <IconButton
                   icon={event.isSaved ? 'bookmark' : 'bookmark-border'}
                   label={event.isSaved ? 'Remove from saved' : 'Save rally'}
@@ -114,43 +124,33 @@ function EventDetails({ event }: { event: RallyEvent }) {
                   color={event.isSaved ? rally.primary : rally.onSurface}
                   style={styles.glassBtn}
                 />
-                <IconButton icon="ios-share" label="Share" onPress={() => shareEvent(event)} size={20} style={styles.glassBtn} />
+                )}
+                {(!invite || hosting) && (
+                  <IconButton icon="ios-share" label="Share" onPress={() => shareEvent(event)} size={20} style={styles.glassBtn} />
+                )}
               </View>
             )}
           </View>
           <View style={styles.heroBottom}>
-            <Text style={styles.categoryTag}>{meta.label}</Text>
+            <View style={styles.tagRow}>
+              <Text style={styles.categoryTag}>{meta.label}</Text>
+              {invite && (
+                <View style={styles.inviteTag}>
+                  <MaterialIcons name="lock" size={12} color={rally.white} />
+                  <Text style={styles.inviteTagText}>Invite only</Text>
+                </View>
+              )}
+            </View>
             <Text style={styles.heroTitle}>{event.title}</Text>
             <View style={styles.inline}>
               <MaterialIcons name={ended ? 'event' : 'schedule'} size={16} color={rally.tertiaryFixed} />
               <Text style={styles.heroTime}>
-                {fullDate(event.startsAt)} • {ended ? `Ended • ${clock(event.startsAt)}` : timeRange(event)}
+                {fullDate(event.startsAt)} • {ended ? `{cancelled ? 'Cancelled' : 'Ended'} • ${clock(event.startsAt)}` : timeRange(event)}
               </Text>
             </View>
           </View>
         </EventCover>
 
-        {/* Live check-in ticker */}
-        {live && (
-          <View style={styles.ticker}>
-            <View style={[styles.inline, { flex: 1 }]}>
-              <LiveDot color={rally.secondary} size={10} />
-              <Text style={styles.tickerText}>{event.checkedInCount} Hokies checked in right now</Text>
-            </View>
-            {/* Only people who RSVP'd can check in */}
-            {going && (
-              <Pressable
-                onPress={() => toggleCheckIn(event.id)}
-                accessibilityRole="button"
-                style={[styles.checkInBtn, event.myCheckedIn && { backgroundColor: rally.liveEmerald }]}>
-                <MaterialIcons name="pin-drop" size={14} color={event.myCheckedIn ? rally.white : rally.secondary} />
-                <Text style={[styles.checkInText, event.myCheckedIn && { color: rally.white }]}>
-                  {event.myCheckedIn ? 'Checked In ✓' : "I'm Here"}
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        )}
 
         <View style={styles.content}>
           {/* Host */}
@@ -173,6 +173,7 @@ function EventDetails({ event }: { event: RallyEvent }) {
                 </Text>
               </View>
             </View>
+            {!hosting && (
             <IconButton
               icon="chat-bubble-outline"
               label={`Message ${event.host.fullName.split(' ')[0]}`}
@@ -181,6 +182,7 @@ function EventDetails({ event }: { event: RallyEvent }) {
               color={rally.primary}
               style={styles.messageBtn}
             />
+            )}
           </View>
 
           {/* Capacity / attendance */}
@@ -190,11 +192,8 @@ function EventDetails({ event }: { event: RallyEvent }) {
                 <Text style={styles.overline}>Attendance</Text>
                 <View style={styles.baselineRow}>
                   <Text style={styles.bigNumber}>{event.goingCount}</Text>
-                  <Text style={styles.ofText}>Hokies went</Text>
+                  <Text style={styles.ofText}>{cancelled ? 'Hokies were going' : 'Hokies went'}</Text>
                 </View>
-                {event.checkedInCount > 0 && (
-                  <Text style={styles.labelMuted}>{event.checkedInCount} checked in at the event</Text>
-                )}
               </View>
             ) : (
               <>
@@ -209,8 +208,10 @@ function EventDetails({ event }: { event: RallyEvent }) {
                     </View>
                   </View>
                   <Text
-                    style={[styles.urgencyPill, going && { backgroundColor: rally.tertiaryFixed, color: rally.onTertiaryFixed }]}>
-                    {going
+                    style={[styles.urgencyPill, (going || hosting) && { backgroundColor: rally.tertiaryFixed, color: rally.onTertiaryFixed }]}>
+                    {hosting
+                      ? "⭐ You're hosting"
+                      : going
                       ? "🎉 You're in!"
                       : left == null
                         ? '✨ Open to all'
@@ -226,7 +227,7 @@ function EventDetails({ event }: { event: RallyEvent }) {
                       <View style={[styles.inline, { flex: 1 }]}>
                         <MaterialIcons name="lock-clock" size={14} color={rally.onSurfaceVariant} />
                         <Text style={styles.labelMuted}>
-                          RSVP closes {dayLabel(deadline).toLowerCase()} at {clock(deadline)}
+                          RSVP closes {whenPhrase(deadline)}
                         </Text>
                       </View>
                       <Text style={[styles.labelMuted, { color: rally.secondary }]}>
@@ -275,7 +276,7 @@ function EventDetails({ event }: { event: RallyEvent }) {
                 <MaterialIcons name="location-on" size={20} color={rally.primary} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.labelMuted}>This event took place at:</Text>
+                <Text style={styles.labelMuted}>{cancelled ? 'This event was planned at:' : 'This event took place at:'}</Text>
                 <Text style={styles.titleText}>{event.locationName}</Text>
                 {event.locationDetails && <Text style={styles.bodyMuted}>{event.locationDetails}</Text>}
               </View>
@@ -363,19 +364,64 @@ function EventDetails({ event }: { event: RallyEvent }) {
       {/* Bottom bar */}
       <View style={[styles.actionBar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
         {ended ? (
-          <View style={[styles.endedBar, going && { backgroundColor: rally.tertiaryFixed }]} accessibilityRole="text">
+          <View style={[styles.endedBar, going && !cancelled && { backgroundColor: rally.tertiaryFixed }, cancelled && { backgroundColor: rally.errorContainer }]} accessibilityRole="text">
             <MaterialIcons
-              name={going ? 'check-circle' : 'event-busy'}
+              name={cancelled ? 'event-busy' : going || hosting ? 'check-circle' : 'event-busy'}
               size={20}
-              color={going ? rally.onTertiaryFixed : rally.onSurfaceVariant}
+              color={cancelled ? rally.error : going ? rally.onTertiaryFixed : rally.onSurfaceVariant}
             />
-            <Text style={[styles.endedBarText, going && { color: rally.onTertiaryFixed }]}>
-              {going ? 'You attended this rally' : 'This rally has ended'}
+            <Text style={[styles.endedBarText, going && !cancelled && { color: rally.onTertiaryFixed }, cancelled && { color: rally.error }]}>
+              {cancelled
+                ? 'This rally was cancelled'
+                : hosting
+                  ? 'You hosted this rally'
+                  : going
+                    ? 'You attended this rally'
+                    : 'This rally has ended'}
             </Text>
+          </View>
+        ) : hosting ? (
+          <>
+            <View style={styles.actionRow}>
+              <IconButton icon="ios-share" label="Share" onPress={() => shareEvent(event)} color={rally.primary} style={styles.inviteBtn} tooltipBelow={false} />
+              <Pressable
+                onPress={() => openEdit(event.id)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.rsvpBtn, pressed && { transform: [{ scale: 0.98 }] }]}>
+                <MaterialIcons name="edit" size={20} color={rally.white} />
+                <Text style={styles.rsvpText}>Edit Event</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.helper}>
+              You&apos;re hosting • {event.goingCount} going • {event.savedCount} saved
+            </Text>
+          </>
+        ) : pendingInvite ? (
+          <>
+            <View style={styles.actionRow}>
+              <Pressable style={[styles.rsvpBtn, styles.declineBtn]} onPress={() => declineInvite(event.id)} accessibilityRole="button">
+                <Text style={[styles.rsvpText, { color: rally.onSurfaceVariant }]}>Decline</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.rsvpBtn, { flex: 2, backgroundColor: closed || full ? rally.surfaceDim : rally.invite }]}
+                disabled={closed || full}
+                onPress={() => acceptInvite(event.id)}
+                accessibilityRole="button">
+                <MaterialIcons name="mail-outline" size={20} color={rally.white} />
+                <Text style={styles.rsvpText}>{full ? 'Event Full' : closed ? 'RSVPs Closed' : 'Accept Invite'}</Text>
+              </Pressable>
+            </View>
+            <Text style={[styles.helper, { color: rally.invite }]}>{event.host.fullName} invited you • {helper}</Text>
+          </>
+        ) : invite && !event.isInvited ? (
+          <View style={[styles.endedBar, { backgroundColor: rally.inviteTint }]}>
+            <MaterialIcons name="lock" size={20} color={rally.invite} />
+            <Text style={[styles.endedBarText, { color: rally.invite }]}>This rally is invite only</Text>
           </View>
         ) : (
           <>
             <View style={styles.actionRow}>
+              {!invite && (
               <IconButton
                 icon="person-add"
                 label="Invite a friend"
@@ -384,6 +430,7 @@ function EventDetails({ event }: { event: RallyEvent }) {
                 style={styles.inviteBtn}
                 tooltipBelow={false}
               />
+              )}
               <Pressable
                 disabled={!going && (closed || full)}
                 onPress={() => (going ? cancel(event.id) : join(event.id))}
@@ -454,34 +501,21 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 999,
     overflow: 'hidden',
-    marginBottom: 6,
   },
+  tagRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 },
+  inviteTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: rally.invite,
+  },
+  inviteTagText: { ...type.labelSm, color: rally.white, textTransform: 'uppercase', letterSpacing: 1 },
+  declineBtn: { backgroundColor: rally.surfaceContainer, shadowOpacity: 0, elevation: 0 },
   heroTitle: { ...type.headlineLg, color: rally.white },
   heroTime: { ...type.bodyMd, color: 'rgba(255,255,255,0.9)', marginTop: 2, flexShrink: 1 },
-  ticker: {
-    marginHorizontal: GUTTER,
-    marginTop: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: rally.burntOrangeTint,
-    ...shadow.sm,
-  },
-  tickerText: { ...type.labelMd, color: rally.onSecondaryContainer, flexShrink: 1 },
-  checkInBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: rally.surfaceContainerLowest,
-  },
-  checkInText: { ...type.labelSm, color: rally.secondary },
   content: { paddingHorizontal: GUTTER, paddingTop: 12, gap: 12 },
   card: { padding: 12, borderRadius: 12, backgroundColor: rally.surfaceContainerLowest, gap: 10, ...shadow.sm },
   hostCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },

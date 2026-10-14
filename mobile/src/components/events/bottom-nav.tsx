@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, rally, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
+import { useHostActions } from '@/lib/events/host-actions';
 import { isPast, type IconName } from '@/lib/events/format';
 
 type Tab = 'events' | 'map' | 'mine';
@@ -17,7 +18,11 @@ const INACTIVE = '#8a8486';
 export function BottomNav({ active }: { active: Tab }) {
   const insets = useSafeAreaInsets();
   const { events, showToast } = useEvents();
-  const upcomingCount = events.filter((e) => e.isGoing && !isPast(e)).length;
+  const { openCreate } = useHostActions();
+  // RSVPs plus invitations waiting for an answer
+  const upcomingCount = events.filter(
+    (e) => !isPast(e) && e.status === 'active' && (e.isGoing || (e.visibility === 'invite_only' && e.isInvited)),
+  ).length;
 
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
@@ -28,7 +33,7 @@ export function BottomNav({ active }: { active: Tab }) {
           style={styles.create}
           accessibilityRole="button"
           accessibilityLabel="Create Event"
-          onPress={() => showToast('Create Event is coming soon')}>
+          onPress={openCreate}>
           <MaterialIcons name="add" size={26} color={rally.white} />
         </Pressable>
       </View>

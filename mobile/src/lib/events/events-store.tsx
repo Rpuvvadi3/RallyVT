@@ -15,7 +15,7 @@ import {
   spotsLeft,
   type Coords,
 } from './format';
-import { mockAttendees, MOCK_EVENTS } from './mock-data';
+import { isMine, mockAttendees, MOCK_EVENTS } from './mock-data';
 import type { Person, RallyEvent } from './types';
 
 // If the user is farther than this from campus, distances are measured from the Drillfield instead
@@ -26,8 +26,9 @@ type EventsContextValue = {
   join: (id: string) => void;
   cancel: (id: string) => void;
   toggleSave: (id: string) => void;
-  toggleCheckIn: (id: string) => void;
   loadAttendees: (id: string) => Promise<Person[]>;
+  acceptInvite: (id: string) => void;
+  declineInvite: (id: string) => Promise<void>;
   showToast: (message: string) => void;
   // Where distances are measured from, and whether that's the user's real location
   origin: Coords;
@@ -91,7 +92,8 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   // TODO: POST /events/:id/rsvp
   function join(id: string) {
     const event = events.find((e) => e.id === id);
-    if (!event || event.isGoing || isPast(event)) return;
+    if (!event || event.isGoing || isPast(event) || isMine(event)) return;
+    if (event.visibility === 'invite_only' && !event.isInvited) return;
     if (spotsLeft(event) === 0) return showToast('This rally is full.');
     if (rsvpClosed(event)) return showToast('RSVPs for this rally are closed.');
     update(id, (e) => ({ ...e, isGoing: true, goingCount: e.goingCount + 1 }));
@@ -122,13 +124,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       destructive: true,
     });
     if (!ok) return;
-    update(id, (e) => ({
-      ...e,
-      isGoing: false,
-      goingCount: e.goingCount - 1,
-      myCheckedIn: false,
-      checkedInCount: e.myCheckedIn ? e.checkedInCount - 1 : e.checkedInCount,
-    }));
+    update(id, (e) => ({ ...e, isGoing: false, goingCount: e.goingCount - 1 }));
     showToast('RSVP cancelled. Spot freed up for fellow Hokies.');
   }
 
@@ -140,16 +136,26 @@ export function EventsProvider({ children }: { children: ReactNode }) {
     showToast(event.isSaved ? 'Removed from Saved' : 'Saved to your rallies');
   }
 
-  // Only people who RSVP'd can check in. TODO: POST / DELETE /events/:id/check-in
-  function toggleCheckIn(id: string) {
+  // Accepting an invite = RSVPing (same capacity / deadline rules). TODO: POST /events/:id/rsvp
+  function acceptInvite(id: string) {
+    join(id);
+  }
+
+  // Declining removes the invite, so the event disappears for this user. TODO: DELETE /events/:id/invite
+  async function declineInvite(id: string) {
     const event = events.find((e) => e.id === id);
-    if (!event || !event.isGoing || isPast(event)) return;
-    update(id, (e) => ({
-      ...e,
-      myCheckedIn: !e.myCheckedIn,
-      checkedInCount: e.checkedInCount + (e.myCheckedIn ? -1 : 1),
-    }));
-    if (!event.myCheckedIn) showToast('Checked in! Have fun out there.');
+    if (!event || !event.isInvited || event.isGoing) return;
+    const ok = await ask({
+      icon: 'mail-outline',
+      title: 'Decline this invite?',
+      message: `It will be removed from your events. ${event.host.fullName.split(' ')[0]} won't be notified.`,
+      confirmLabel: 'Decline',
+      cancelLabel: 'Keep it',
+      destructive: true,
+    });
+    if (!ok) return;
+    update(id, (e) => ({ ...e, isInvited: false }));
+    showToast('Invite declined.');
   }
 
   // TODO: GET /events/:id/attendees
@@ -165,8 +171,9 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         join,
         cancel,
         toggleSave,
-        toggleCheckIn,
         loadAttendees,
+        acceptInvite,
+        declineInvite,
         showToast,
         origin,
         originIsUser,

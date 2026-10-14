@@ -22,6 +22,7 @@ import { Sheet } from '@/components/events/sheet';
 import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
+import { useHostActions } from '@/lib/events/host-actions';
 import { activeFilterCount, applyFilters, DEFAULT_FILTERS, whenSummary, type EventFilters } from '@/lib/events/filters';
 import { CATEGORY_META, isLive, isPast, matchesQuery, milesBetween, startTime } from '@/lib/events/format';
 import type { EventCategory, RallyEvent } from '@/lib/events/types';
@@ -35,7 +36,8 @@ const SORT_LABELS: Record<Sort, string> = { soonest: 'Starting soonest', closest
 
 // Browse events: search, category pills, Happening Now carousel, and the paged event feed
 export default function BrowseEventsScreen() {
-  const { events, origin, originIsUser, showToast } = useEvents();
+  const { events, origin, originIsUser } = useEvents();
+  const { openCreate } = useHostActions();
   const { width } = useWindowDimensions();
   const listRef = useRef<FlatList<RallyEvent>>(null);
   const [query, setQuery] = useState('');
@@ -55,7 +57,8 @@ export default function BrowseEventsScreen() {
   }
 
   const now = Date.now();
-  const upcoming = events.filter((e) => e.status === 'active' && !isPast(e, now));
+  // Invite-only events never show here; they live in the invitee's My Events
+  const upcoming = events.filter((e) => e.status === 'active' && e.visibility === 'public' && !isPast(e, now));
   const totalLive = upcoming.filter((e) => isLive(e, now)).length;
 
   function matching(f: EventFilters) {
@@ -195,7 +198,7 @@ export default function BrowseEventsScreen() {
         <Text style={styles.footerText}>
           Spikeball game, board game night, or study table? Rally your fellow Hokies in 30 seconds.
         </Text>
-        <Pressable style={styles.footerBtn} onPress={() => showToast('Create Event is coming soon')} accessibilityRole="button">
+        <Pressable style={styles.footerBtn} onPress={openCreate} accessibilityRole="button">
           <Text style={styles.footerBtnText}>Create a Campus Rally</Text>
         </Pressable>
       </View>
