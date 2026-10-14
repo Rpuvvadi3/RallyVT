@@ -21,9 +21,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { API_URL, colors } from '@/constants/colors';
+import { getSessionUser } from '@/lib/auth/session';
 
-// TODO: use the logged-in user once login is built. For now: Aryan from server/db/seed.sql
-const CURRENT_USER_ID = '00000000-0000-0000-0000-000000000001';
+// Used only when nobody is logged in (opening this page directly): Aryan from server/db/seed.sql
+const FALLBACK_USER_ID = '00000000-0000-0000-0000-000000000001';
 
 const PRONOUNS = ['they/them', 'she/her', 'he/him', 'Custom'];
 const YEARS = ['Freshman', 'Sophomore', 'Junior', 'Senior', 'Graduate'];
@@ -94,7 +95,8 @@ export default function ProfileSetupScreen() {
     setSaving(true);
 
     const form = new FormData();
-    form.append('userId', CURRENT_USER_ID);
+    const userId = (await getSessionUser())?.id ?? FALLBACK_USER_ID;
+    form.append('userId', userId);
     form.append('fullName', name.trim());
     form.append('pronouns', pronouns === 'Custom' ? customPronouns.trim() : pronouns);
     form.append('year', year);
