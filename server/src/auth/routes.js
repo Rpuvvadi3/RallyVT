@@ -6,6 +6,7 @@ const path = require('path');
 const db = require('../db');
 const { photoExtension } = require('../uploads');
 const tokens = require('./tokens');
+const { sendCodeEmail } = require('./mailer');
 
 const router = express.Router();
 
@@ -63,11 +64,6 @@ function publicUser(row) {
   };
 }
 
-// TODO: send a real email (e.g. Resend, SendGrid, or VT SMTP). For now the code is printed in the server terminal.
-async function sendCodeEmail(email, code) {
-  console.log(`[auth] Verification code for ${email}: ${code}`);
-}
-
 // POST /auth/send-code { pid }: checks the email is free and sends a 6-digit code
 router.post('/send-code', async (req, res) => {
   const pid = toPid(req.body?.pid);
@@ -103,7 +99,7 @@ router.post('/send-code', async (req, res) => {
          code_hash = $2, attempts = 0, expires_at = now() + make_interval(mins => $3), created_at = now()`,
       [email, hashCode(code), CODE_TTL_MINUTES]
     );
-    await sendCodeEmail(email, code);
+    await sendCodeEmail(email, code, CODE_TTL_MINUTES);
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
