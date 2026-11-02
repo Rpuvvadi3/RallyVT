@@ -30,7 +30,7 @@ import type { RallyEvent } from '@/lib/events/types';
 
 import { createEvent, updateEvent, type SavedEvent } from './api';
 import { DateCalendar } from './DateCalendar';
-import { clearDraft, loadDraft, saveDraft } from './draft';
+import { deleteDraft, fetchDraft, saveDraft } from './draft';
 import {
   BRING_OPTIONS,
   CANCEL_OPTIONS,
@@ -146,9 +146,32 @@ export default function CreateEventScreen() {
   const [editLoadError, setEditLoadError] = useState('');
   const [savedEdit, setSavedEdit] = useState<{ changes: string[]; notifiedCount: number } | null>(null);
 
-  // Drafts are only for new events; an edit always starts from the saved event
-  const [form, setForm] = useState<FormState>(() => (editing ? initialForm() : (loadDraft() ?? initialForm())));
-  const [draftRestored, setDraftRestored] = useState(() => !editing && loadDraft() !== null);
+  // Drafts are only for new events; an edit always starts from the saved event. A saved draft is loaded from the
+  // server right after the screen opens, so it survives closing or restarting the app.
+  const [form, setForm] = useState<FormState>(() => initialForm());
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftNote, setDraftNote] = useState<string | null>(null); // e.g. "the date had passed, so it was reset"
+  const [draftStatus, setDraftStatus] = useState<'loading' | 'ready' | 'unavailable'>(editing ? 'ready' : 'loading');
+  const [savingDraft, setSavingDraft] = useState(false);
+
+  // Look for a saved draft once (new events only). The form is held back until this answers, so a restored draft can't
+  // overwrite what the host has already typed. A network error just opens a blank form.
+  useEffect(() => {
+    if (editing) return;
+    let cancelled = false;
+    fetchDraft().then((result) => {
+      if (cancelled) return;
+      if (result.kind === 'found') {
+        setForm(result.form);
+        setDraftRestored(true);
+        setDraftNote(result.note);
+      }
+      setDraftStatus(result.kind === 'unavailable' ? 'unavailable' : 'ready');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editing]);
   const [phase, setPhase] = useState<Phase>('editing');
   const [showErrors, setShowErrors] = useState(false);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -257,13 +280,34 @@ export default function CreateEventScreen() {
   }
 
   // Drafts live in memory only (see draft.ts). A blank form has nothing worth saving.
-  function saveDraftAndExit() {
-    if (!isBlank(form)) saveDraft(form);
-    leave();
+  // Saves the form to the user's account and only leaves once the server confirms; on any problem it stays here and says so
+  async function saveDraftAndExit() {
+    if (savingDraft || inFlight.current) return;
+    if (isBlank(form)) {
+      leave();
+      return;
+    }
+    if (draftStatus === 'unavailable') {
+      setBanner({ tone: 'error', text: "Drafts aren't set up on the server yet, so this form can't be saved. You can still publish it." });
+      return;
+    }
+    setSavingDraft(true);
+    setBanner(null);
+    const result = await saveDraft(form);
+    setSavingDraft(false);
+    if (result.kind === 'saved') {
+      leave();
+      return;
+    }
+    if (result.kind === 'unavailable') setDraftStatus('unavailable');
+    setBanner({
+      tone: 'error',
+      text: result.kind === 'unavailable' ? "Drafts aren't set up on the server yet, so this form can't be saved. You can still publish it." : `${result.message} Your form is still here.`,
+    });
   }
 
   function discardDraft() {
-    clearDraft();
+    void deleteDraft();
     attempt.current = null;
     uncertainId.current = null;
     setForm(initialForm());
@@ -326,7 +370,7 @@ export default function CreateEventScreen() {
 
       switch (result.kind) {
         case 'created':
-          clearDraft();
+          void deleteDraft(); // a published event no longer needs its draft
           setPublished({ event: result.event, invitedCount: result.invitedCount, recovered: result.replay && uncertainId.current === requestId });
           setPhase('published');
           return;
@@ -430,6 +474,19 @@ export default function CreateEventScreen() {
   const today = startOfDay(new Date());
   const locked = form.liveNow; // "Happening Right Now" fixes the date and start time
   const screenTitle = editing ? 'Edit Event' : 'Create Event';
+
+  // ---- New event: hold the form for the (brief) saved-draft check ----
+  if (!editing && draftStatus === 'loading') {
+    return (
+      <SafeAreaView style={styles.screen} edges={['bottom']}>
+        <TopBar title={screenTitle} onBack={leave} />
+        <View style={[styles.page, styles.centerBox]}>
+          <ActivityIndicator color={colors.maroon} />
+          <Text style={styles.mutedCenter}>Checking for a saved draft…</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   // ---- Editing: loading, or an event that can't be edited ----
   if (editing) {
@@ -545,7 +602,7 @@ export default function CreateEventScreen() {
             {draftRestored && (
               <View style={styles.draftBanner}>
                 <MaterialIcons name="edit-note" size={18} color={colors.orange} />
-                <Text style={styles.draftText}>Draft restored. Drafts are kept in memory only, so they are lost if you close or reload the app.</Text>
+                <Text style={styles.draftText}>Draft restored from your account.{draftNote ? ` ${draftNote}` : ''}</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel="Discard draft" hitSlop={8} onPress={discardDraft}>
                   <Text style={styles.draftDiscard}>Discard</Text>
                 </Pressable>
@@ -1005,13 +1062,16 @@ export default function CreateEventScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Save as draft and exit"
-              accessibilityHint="Keeps this form in memory until the app is closed"
-              disabled={submitting}
+              accessibilityHint="Saves this form to your account so you can finish it later"
+              accessibilityState={{ busy: savingDraft }}
+              disabled={submitting || savingDraft}
               onPress={saveDraftAndExit}
               style={styles.draftButton}>
-              <Text style={styles.draftButtonText}>Save as Draft & Exit</Text>
+              <Text style={styles.draftButtonText}>{savingDraft ? 'Saving draft…' : 'Save as Draft & Exit'}</Text>
             </Pressable>
-            <Text style={styles.draftCaption}>Drafts are kept on this device only until you close the app.</Text>
+            <Text style={styles.draftCaption}>
+              {draftStatus === 'unavailable' ? "Drafts aren't available yet (server setup pending)." : 'Drafts are saved to your account so you can finish them later.'}
+            </Text>
             </>
             )}
           </View>
