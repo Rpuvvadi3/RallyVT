@@ -269,6 +269,9 @@ function describeChanges(before, after) {
   if (!sameTime(before.starts_at, after.startsAt) || !sameTime(before.ends_at, after.endsAt)) changes.push('time');
   if (before.location_name !== after.locationName || (before.location_details || null) !== after.locationDetails) changes.push('location');
   if ((before.capacity ?? null) !== after.capacity) changes.push('capacity');
+  if (after.deadlinesProvided && (!sameTime(before.rsvp_deadline, after.rsvpDeadline) || !sameTime(before.cancel_deadline, after.cancelDeadline))) {
+    changes.push('deadlines');
+  }
   if ((before.description || null) !== after.description) changes.push('description');
   if (before.category !== after.category || [...before.tags].sort().join() !== [...after.tags].sort().join()) changes.push('details');
   return changes;
@@ -302,6 +305,10 @@ router.patch('/:id', (req, res) => {
       if (startMoved && startIsPast(value.startsAt)) {
         return { status: 400, error: 'Please fix the highlighted fields.', fields: { startsAt: 'The start time must be in the future.' } };
       }
+      // A client that doesn't send deadlines keeps the saved ones, so a moved start must not land before the saved cancel deadline
+      if (!value.deadlinesProvided && event.cancel_deadline && new Date(event.cancel_deadline).getTime() > value.startsAt.getTime()) {
+        return { status: 400, error: 'Please fix the highlighted fields.', fields: { cancelDeadline: 'The saved cancellation deadline would be after the new start time. Change the cancellation deadline too.' } };
+      }
       if (value.capacity != null) {
         const going = await client.query('SELECT count(*)::int AS n FROM event_rsvps WHERE event_id = $1', [event.id]);
         if (value.capacity < going.rows[0].n) {
@@ -315,11 +322,15 @@ router.patch('/:id', (req, res) => {
       if (changes.length === 0) return null;
       await client.query(
         `UPDATE events SET title = $2, description = $3, category = $4, tags = $5, starts_at = $6, ends_at = $7,
-                location_name = $8, location_details = $9, latitude = $10, longitude = $11, capacity = $12, updated_at = now()
+                location_name = $8, location_details = $9, latitude = $10, longitude = $11, capacity = $12,
+                rsvp_deadline = CASE WHEN $13::boolean THEN $14::timestamptz ELSE rsvp_deadline END,
+                cancel_deadline = CASE WHEN $13::boolean THEN $15::timestamptz ELSE cancel_deadline END,
+                updated_at = now()
          WHERE id = $1`,
         [
           event.id, value.title, value.description, value.category, value.tags, value.startsAt, value.endsAt,
           value.locationName, value.locationDetails, value.latitude, value.longitude, value.capacity,
+          value.deadlinesProvided, value.rsvpDeadline, value.cancelDeadline,
         ]
       );
       return null;
