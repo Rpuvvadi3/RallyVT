@@ -5,6 +5,7 @@ const authRoutes = require('./auth/routes');
 const profileRoutes = require('./profiles/routes');
 const eventRoutes = require('./events/routes');
 const eventBrowseRoutes = require('./events/browse-routes');
+const placesRoutes = require('./places/routes');
 
 const app = express();
 
@@ -16,5 +17,6 @@ app.use('/auth', authRoutes);
 app.use('/profiles', profileRoutes);
 app.use('/events', eventRoutes); // POST /events (create)
 app.use('/events', eventBrowseRoutes); // reading, RSVPs, saves, invites
+app.use('/places', placesRoutes); // Google Places search for the Create Event location (needs GOOGLE_PLACES_API_KEY)
 
 module.exports = app;
