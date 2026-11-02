@@ -1,17 +1,14 @@
-// Isolated tests for /groups. No database is touched: ../src/db is replaced by a small in-memory fake that understands
-// the exact statements groups/routes.js sends. Run with:  node --test test/
-process.env.DATABASE_URL = 'postgres://fake:fake@127.0.0.1:1/fake'; // never connected to; dotenv does not override it
-process.env.JWT_SECRET = 'test-secret';
-
+// Tests for /groups. By default no database is touched: ../src/db is an in-memory fake (see fake-db.js).
+// With TEST_DATABASE_URL=<local postgres> the same tests run against real PostgreSQL (see harness.js), plus real-only checks.
+//   node --test test/groups.test.js
+//   TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:55432/rally_test node --test test/groups.test.js
+const H = require('./harness');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('path');
-
-const { state, uid, install } = require('./fake-db');
-install();
 
 const app = require('../src/app');
 const { signSession } = require('../src/auth/tokens');
+const { uid, newUser } = H;
 
 // ---- helpers ----------------------------------------------------------------------------------------------------
 let server, base;
@@ -19,14 +16,12 @@ test.before(async () => {
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-test.after(() => server.close());
-test.beforeEach(() => { state.users.clear(); state.groups = []; state.members = []; });
-
-function newUser() {
-  const id = uid();
-  state.users.add(id);
-  return { id, token: signSession(id) };
-}
+test.after(async () => {
+  server.close();
+  await H.reset();
+  await H.close();
+});
+test.beforeEach(() => H.reset());
 async function call(method, url, user, body) {
   const res = await fetch(base + url, {
     method,
@@ -46,7 +41,7 @@ test('every groups endpoint requires login', async () => {
 });
 
 test('create: caller becomes owner and sole member', async () => {
-  const a = newUser();
+  const a = await newUser();
   const r = await create(a);
   assert.equal(r.status, 201);
   assert.deepEqual([r.body.group.ownerId, r.body.group.myRole, r.body.group.memberCount, r.body.group.isMember], [a.id, 'owner', 1, true]);
@@ -54,7 +49,7 @@ test('create: caller becomes owner and sole member', async () => {
 });
 
 test('create: validation', async () => {
-  const a = newUser();
+  const a = await newUser();
   assert.equal((await create(a, { name: 'x' })).status, 400);
   assert.equal((await create(a, { name: 'x'.repeat(61) })).status, 400);
   assert.equal((await create(a, { name: '   ' })).status, 400);
@@ -68,12 +63,12 @@ test('create: validation', async () => {
 });
 
 test('create: duplicate names rejected, ignoring case and spaces', async () => {
-  const a = newUser(); const b = newUser();
+  const a = await newUser(); const b = await newUser();
   assert.equal((await create(a)).status, 201);
   const dup = await create(b, { name: '  vt SOCCER ' });
   assert.equal(dup.status, 409);
   assert.equal(dup.body.code, 'name-taken');
-  assert.equal(state.groups.length, 1);
+  assert.equal(await H.groupCount(), 1);
 });
 
 test('create: token for a deleted user is a 401, not a 500', async () => {
@@ -82,7 +77,7 @@ test('create: token for a deleted user is a 401, not a 500', async () => {
 });
 
 test('list/search/filter/paginate; wildcard characters are literal', async () => {
-  const a = newUser();
+  const a = await newUser();
   await create(a, { name: 'Soccer', type: 'intramural', description: null });
   await create(a, { name: 'Chess Club', type: 'club', description: 'plays soccer-chess' });
   await create(a, { name: '100% Fun', type: 'other', description: null });
@@ -97,7 +92,7 @@ test('list/search/filter/paginate; wildcard characters are literal', async () =>
 });
 
 test('details: non-members see public info; unknown or malformed id is 404', async () => {
-  const a = newUser(); const b = newUser();
+  const a = await newUser(); const b = await newUser();
   const id = (await create(a)).body.group.id;
   const r = await call('GET', `/groups/${id}`, b);
   assert.equal(r.status, 200);
@@ -107,21 +102,21 @@ test('details: non-members see public info; unknown or malformed id is 404', asy
 });
 
 test('join: works, is idempotent, 404 for unknown group', async () => {
-  const a = newUser(); const b = newUser();
+  const a = await newUser(); const b = await newUser();
   const id = (await create(a)).body.group.id;
   const j1 = await call('POST', `/groups/${id}/join`, b);
   assert.equal(j1.status, 200);
   assert.deepEqual([j1.body.group.myRole, j1.body.group.memberCount], ['member', 2]);
   const j2 = await call('POST', `/groups/${id}/join`, b);
   assert.equal(j2.body.group.memberCount, 2);
-  assert.equal(state.members.filter((m) => m.user_id === b.id).length, 1);
+  assert.equal(await H.membershipCount(b.id), 1);
   // joining as the owner must not demote them
   assert.equal((await call('POST', `/groups/${id}/join`, a)).body.group.myRole, 'owner');
   assert.equal((await call('POST', `/groups/${uid()}/join`, b)).status, 404);
 });
 
 test('members list: members only, owner first', async () => {
-  const a = newUser(); const b = newUser(); const c = newUser();
+  const a = await newUser(); const b = await newUser(); const c = await newUser();
   const id = (await create(a)).body.group.id;
   await call('POST', `/groups/${id}/join`, b);
   assert.equal((await call('GET', `/groups/${id}/members`, c)).status, 403);
@@ -132,17 +127,17 @@ test('members list: members only, owner first', async () => {
 });
 
 test('mine: only my groups', async () => {
-  const a = newUser(); const b = newUser();
+  const a = await newUser(); const b = await newUser();
   const g1 = (await create(a, { name: 'One' })).body.group.id;
   await create(b, { name: 'Two' });
   await call('POST', `/groups/${g1}/join`, b);
   assert.deepEqual((await call('GET', '/groups/mine', b)).body.groups.map((g) => g.name), ['One', 'Two']);
   assert.deepEqual((await call('GET', '/groups/mine', a)).body.groups.map((g) => g.name), ['One']);
-  assert.deepEqual((await call('GET', '/groups/mine', newUser())).body.groups, []);
+  assert.deepEqual((await call('GET', '/groups/mine', await newUser())).body.groups, []);
 });
 
 test('leave: member leaves; non-member and unknown group are rejected', async () => {
-  const a = newUser(); const b = newUser(); const c = newUser();
+  const a = await newUser(); const b = await newUser(); const c = await newUser();
   const id = (await create(a)).body.group.id;
   await call('POST', `/groups/${id}/join`, b);
   const r = await call('POST', `/groups/${id}/leave`, b);
@@ -154,22 +149,22 @@ test('leave: member leaves; non-member and unknown group are rejected', async ()
 });
 
 test('owner leaves: ownership passes to an admin first, else the longest-standing member', async () => {
-  const a = newUser(); const b = newUser(); const c = newUser(); const d = newUser();
+  const a = await newUser(); const b = await newUser(); const c = await newUser(); const d = await newUser();
   const id = (await create(a)).body.group.id;
   for (const u of [b, c, d]) await call('POST', `/groups/${id}/join`, u);
-  state.members.find((m) => m.user_id === d.id).role = 'admin'; // d joined last but is an admin
+  await H.setRole(id, d.id, 'admin'); // d joined last but is an admin
   const r = await call('POST', `/groups/${id}/leave`, a);
   assert.deepEqual([r.status, r.body.groupDeleted, r.body.newOwnerId], [200, false, d.id]);
   const g = (await call('GET', `/groups/${id}`, d)).body.group;
   assert.deepEqual([g.ownerId, g.myRole, g.memberCount], [d.id, 'owner', 3]);
-  assert.equal(state.members.filter((m) => m.group_id === id && m.role === 'owner').length, 1);
+  assert.equal(await H.ownerCount(id), 1);
   // no admins left: next owner is the earliest joiner (b)
   const r2 = await call('POST', `/groups/${id}/leave`, d);
   assert.equal(r2.body.newOwnerId, b.id);
 });
 
 test('last member (the owner) leaving deletes the group and frees the name', async () => {
-  const a = newUser(); const b = newUser();
+  const a = await newUser(); const b = await newUser();
   const id = (await create(a)).body.group.id;
   const r = await call('POST', `/groups/${id}/leave`, a);
   assert.deepEqual([r.status, r.body.groupDeleted], [200, true]);
