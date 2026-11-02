@@ -33,6 +33,7 @@ import { DateCalendar } from './DateCalendar';
 import { clearDraft, loadDraft, saveDraft } from './draft';
 import {
   BRING_OPTIONS,
+  CANCEL_OPTIONS,
   CAPACITY_MAX,
   CATEGORIES,
   DESCRIPTION_MAX,
@@ -55,6 +56,7 @@ import {
   normalizeInvite,
   parseCapacity,
   refreshLiveNow,
+  RSVP_OPTIONS,
   resolveTimes,
   startLiveNow,
   startOfDay,
@@ -714,13 +716,13 @@ export default function CreateEventScreen() {
             {/* Location */}
             <Card>
               <CardTitle icon="fmd-good" required color={colors.orange} right={<Text style={styles.maroonSmall}>VT Blacksburg</Text>}>
-                Campus Location
+                Location
               </CardTitle>
               <LocationPicker
-                landmarkId={form.landmarkId}
+                place={form.place}
                 query={form.locationQuery}
                 onQueryChange={(locationQuery) => setForm((current) => ({ ...current, locationQuery }))}
-                onSelect={(landmarkId) => update({ landmarkId })}
+                onSelect={(place) => update({ place })}
                 error={errors.location}
               />
               <Text style={partStyles.smallLabel}>Exact Meeting Spot Note</Text>
@@ -764,6 +766,40 @@ export default function CreateEventScreen() {
                 <Chip label="Unlimited spots" selected={form.unlimited} onPress={() => update({ unlimited: !form.unlimited })} />
               </View>
               <FieldError message={errors.capacity} />
+            </Card>
+
+            {/* Sign-up and cancellation cutoffs */}
+            <Card>
+              <CardTitle icon="event-available" color={colors.maroon}>
+                Sign-ups & Cancellations
+              </CardTitle>
+              {form.liveNow ? (
+                <Text style={partStyles.noteText}>Cutoffs aren&apos;t available for Happening Right Now events.</Text>
+              ) : (
+                <>
+                  <Text style={partStyles.sectionLabel}>RSVPs close</Text>
+                  <View style={partStyles.wrapRow}>
+                    {RSVP_OPTIONS.map((option) => (
+                      <Chip key={option.key} label={option.label} selected={form.rsvpOption === option.key} onPress={() => update({ rsvpOption: option.key })} />
+                    ))}
+                    {form.keptRsvpDeadline !== null && (
+                      <Chip label={`Keep current (${new Date(form.keptRsvpDeadline).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})`} selected={form.rsvpOption === 'keep'} onPress={() => update({ rsvpOption: 'keep' })} />
+                    )}
+                  </View>
+                  <FieldError message={errors.rsvpDeadline} />
+                  <Text style={partStyles.sectionLabel}>Guests can cancel until</Text>
+                  <View style={partStyles.wrapRow}>
+                    {CANCEL_OPTIONS.map((option) => (
+                      <Chip key={option.key} label={option.label} selected={form.cancelOption === option.key} onPress={() => update({ cancelOption: option.key })} />
+                    ))}
+                    {form.keptCancelDeadline !== null && (
+                      <Chip label={`Keep current (${new Date(form.keptCancelDeadline).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})`} selected={form.cancelOption === 'keep'} onPress={() => update({ cancelOption: 'keep' })} />
+                    )}
+                  </View>
+                  <FieldError message={errors.cancelDeadline} />
+                  <Text style={partStyles.noteText}>Without a cutoff, RSVPs stay open until the event ends and guests can cancel until it starts.</Text>
+                </>
+              )}
             </Card>
 
             {/* Privacy */}
