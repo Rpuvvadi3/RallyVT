@@ -177,6 +177,16 @@ export default function GroupDetailsScreen() {
               </View>
             )}
 
+            {group.isMember && (
+              <Pressable
+                style={styles.chat}
+                onPress={() => router.push({ pathname: '/groups/[id]/chat', params: { id: group.id, name: group.name } })}
+                accessibilityRole="button">
+                <MaterialIcons name="forum" size={20} color={rally.white} />
+                <Text style={styles.chatText}>Open Group Chat</Text>
+              </Pressable>
+            )}
+
             {group.isMember ? (
               <Pressable style={[styles.leave, busy && { opacity: 0.6 }]} onPress={confirmLeave} disabled={busy} accessibilityRole="button">
                 {busy ? <ActivityIndicator color={rally.secondary} /> : <MaterialIcons name="logout" size={18} color={rally.secondary} />}
@@ -211,7 +221,7 @@ export default function GroupDetailsScreen() {
             ) : (
               <View style={styles.locked}>
                 <MaterialIcons name="lock-outline" size={20} color={rally.onSurfaceVariant} />
-                <Text style={styles.muted}>Join this group to see who&apos;s in it.</Text>
+                <Text style={styles.muted}>Join this group to chat and see who&apos;s in it.</Text>
               </View>
             )}
           </>
@@ -237,6 +247,8 @@ const styles = StyleSheet.create({
   bannerText: { ...type.labelMd, flex: 1 },
   join: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 14, backgroundColor: rally.primaryContainer, marginTop: 14, ...shadow.md },
   joinText: { ...type.titleMd, color: rally.white, fontFamily: fonts.bold },
+  chat: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 50, borderRadius: 14, backgroundColor: rally.secondary, marginTop: 14, ...shadow.md },
+  chatText: { ...type.titleMd, color: rally.white, fontFamily: fonts.bold },
   leave: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, borderRadius: 14, backgroundColor: rally.burntOrangeTint, marginTop: 14 },
   leaveText: { ...type.titleMd, color: rally.secondary },
   section: { ...type.headlineSm, color: rally.onSurface, marginTop: 22, marginBottom: 8 },

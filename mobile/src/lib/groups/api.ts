@@ -75,7 +75,50 @@ export async function memberName(userId: string): Promise<string> {
   }
 }
 
-export type GroupFailure = { message: string; setup: boolean; notFound: boolean; code?: string };
+// ---- Group chat (GET/POST /groups/:id/messages) ----
+export type ChatMessage = {
+  id: string;
+  seq: number;
+  clientId: string;
+  body: string;
+  createdAt: string;
+  mine: boolean;
+  sender: { id: string; name: string; photoUrl: string | null };
+};
+export type MessagePage = { messages: ChatMessage[]; hasMore: boolean; lastSeq: number | null };
+
+export const MESSAGE_MAX = 1000;
+
+// after: only messages newer than this seq (polling). before: the page of history just older than this seq.
+// With neither: the latest page. Messages always come back oldest first.
+export function listMessages(id: string, { after, before, limit }: { after?: number; before?: number; limit?: number } = {}) {
+  const params = new URLSearchParams();
+  if (after !== undefined) params.set('after', String(after));
+  if (before !== undefined) params.set('before', String(before));
+  if (limit) params.set('limit', String(limit));
+  const qs = params.toString();
+  return apiJson<MessagePage>(`/groups/${id}/messages${qs ? `?${qs}` : ''}`);
+}
+
+// clientId makes a retry safe: the server returns the original message instead of posting it twice
+export function sendMessage(id: string, body: string, clientId: string) {
+  return apiJson<{ message: ChatMessage; duplicate?: true }>(`/groups/${id}/messages`, { method: 'POST', body: { body, clientId } });
+}
+
+// A random UUID v4 that works on phones (Hermes has no crypto.randomUUID), and on web
+export function newClientId(): string {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string; getRandomValues?: (a: Uint8Array) => Uint8Array } }).crypto;
+  if (c?.randomUUID) return c.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (c?.getRandomValues) c.getRandomValues(bytes);
+  else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export type GroupFailure = { message: string; setup: boolean; notFound: boolean; code?: string; status?: number };
 
 // Turns an error into something honest to show. A 401 sends the student back to log in (same as the Events screens).
 export function describeError(err: unknown): GroupFailure {
@@ -83,16 +126,17 @@ export function describeError(err: unknown): GroupFailure {
     if (err.status === 401) {
       clearSession();
       router.replace('/auth');
-      return { message: 'Please log in again.', setup: false, notFound: false };
+      return { message: 'Please log in again.', setup: false, notFound: false, status: 401 };
     }
     if (err.status === 503 && err.body?.code === 'groups-not-set-up') {
       return {
         message: "Groups aren't set up on the server yet. The database update for groups still needs to be applied, so there's nothing wrong with your account.",
         setup: true,
         notFound: false,
+        status: 503,
       };
     }
-    return { message: err.message, setup: false, notFound: err.status === 404, code: err.body?.code };
+    return { message: err.message, setup: false, notFound: err.status === 404, code: err.body?.code, status: err.status };
   }
   return { message: 'Something went wrong. Please try again.', setup: false, notFound: false };
 }
