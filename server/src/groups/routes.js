@@ -7,6 +7,7 @@
 //   GET  /groups/:id/members                                -> { members }     (members only)
 //   POST /groups/:id/join                                   -> { group }       (joining twice is a no-op)
 //   POST /groups/:id/leave                                  -> { ok, groupDeleted, newOwnerId }
+//   GET/POST /groups/:id/messages                           -> group chat, members only (documented further down)
 // Owner leaving: ownership passes to the longest-standing admin, else the longest-standing member; if they were the
 // last member the group is deleted. A group therefore never ends up without an owner.
 const express = require('express');
@@ -217,6 +218,125 @@ router.post('/:id/leave', async (req, res) => {
   } catch (err) {
     if (client) await client.query('ROLLBACK').catch(() => {});
     sendError(res, err, 'POST /groups/:id/leave');
+  } finally {
+    if (client) client.release();
+  }
+});
+
+// ---- Group chat (group_messages in 005_groups.sql) ----------------------------------------------------------------------
+// Members only. Messages are polled: each carries a strictly increasing `seq`, and clients ask for "everything after the last
+// seq I have" every couple of seconds. Sending takes the group's row lock, which does two jobs: it makes seq order equal commit
+// order (a poller can never skip a message that commits late), and it serialises against Leave so nobody posts after leaving.
+//   GET  /groups/:id/messages?after=<seq>&limit=   -> { messages (oldest first), hasMore, lastSeq }   new messages since seq
+//   GET  /groups/:id/messages?before=<seq>&limit=  -> same shape; the page of history just older than seq
+//   GET  /groups/:id/messages?limit=               -> the latest page (open the chat)
+//   POST /groups/:id/messages { body, clientId }   -> 201 { message } | 200 { message, duplicate: true } if clientId was already sent
+const MSG_MAX = 1000;
+const MSG_SELECT = `
+  SELECT m.id, m.seq::text AS seq, m.client_id, m.body, m.created_at, m.sender_id,
+         COALESCE(p.full_name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), split_part(u.email, '@', 1)) AS sender_name,
+         COALESCE(p.photo_url, u.photo_url) AS sender_photo
+    FROM group_messages m
+    JOIN users u ON u.id = m.sender_id
+    LEFT JOIN profiles p ON p.user_id = m.sender_id`;
+
+function shapeMessage(r, me) {
+  return {
+    id: r.id,
+    seq: Number(r.seq),
+    clientId: r.client_id,
+    body: r.body,
+    createdAt: r.created_at,
+    sender: { id: r.sender_id, name: r.sender_name, photoUrl: r.sender_photo || null },
+    mine: r.sender_id === me,
+  };
+}
+
+// 'missing' (no such group) | 'nonmember' | 'member'
+async function chatAccess(groupId, userId) {
+  const { rows } = await db.query(
+    `SELECT EXISTS (SELECT 1 FROM group_members m WHERE m.group_id = g.id AND m.user_id = $2) AS is_member FROM groups g WHERE g.id = $1`,
+    [groupId, userId]
+  );
+  return !rows[0] ? 'missing' : rows[0].is_member ? 'member' : 'nonmember';
+}
+
+// undefined -> null (not given); a whole number -> the string; anything else -> false (invalid)
+function parseSeq(v) {
+  if (v === undefined) return null;
+  return typeof v === 'string' && /^\d{1,15}$/.test(v) ? v : false;
+}
+
+const NOT_MEMBER = { code: 'not-a-member', error: 'Join this group to read or send messages.' };
+
+router.get('/:id/messages', async (req, res) => {
+  if (!validId(req, res)) return;
+  const after = parseSeq(req.query.after);
+  const before = parseSeq(req.query.before);
+  if (after === false || before === false || (after !== null && before !== null)) {
+    return res.status(400).json({ error: 'Use either after or before, as a whole number.' });
+  }
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 100);
+  try {
+    const access = await chatAccess(req.params.id, req.userId);
+    if (access === 'missing') return res.status(404).json({ error: 'Group not found.' });
+    if (access === 'nonmember') return res.status(403).json(NOT_MEMBER);
+    let rows;
+    if (after !== null) {
+      ({ rows } = await db.query(`${MSG_SELECT} WHERE m.group_id = $1 AND m.seq > $2::bigint ORDER BY m.seq ASC LIMIT $3`, [req.params.id, after, limit + 1]));
+    } else {
+      ({ rows } = await db.query(
+        `${MSG_SELECT} WHERE m.group_id = $1 AND ($2::bigint IS NULL OR m.seq < $2::bigint) ORDER BY m.seq DESC LIMIT $3`,
+        [req.params.id, before, limit + 1]
+      ));
+    }
+    const hasMore = rows.length > limit; // after: even newer messages waiting. otherwise: older history exists.
+    rows = rows.slice(0, limit);
+    if (after === null) rows.reverse(); // oldest first
+    const messages = rows.map((r) => shapeMessage(r, req.userId));
+    const lastSeq = messages.length ? messages[messages.length - 1].seq : after !== null ? Number(after) : null;
+    res.json({ messages, hasMore, lastSeq });
+  } catch (err) {
+    sendError(res, err, 'GET /groups/:id/messages');
+  }
+});
+
+router.post('/:id/messages', express.json({ limit: '8kb' }), async (req, res) => {
+  if (!validId(req, res)) return;
+  const b = req.body || {};
+  const text = typeof b.body === 'string' ? b.body.trim() : '';
+  if (!text) return res.status(400).json({ error: 'Write a message first.' });
+  if (text.length > MSG_MAX) return res.status(400).json({ error: `Messages can be up to ${MSG_MAX} characters.` });
+  if (typeof b.clientId !== 'string' || !UUID_RE.test(b.clientId)) return res.status(400).json({ error: 'clientId must be a UUID generated by the app.' });
+  let client;
+  try {
+    client = await db.connect();
+    await client.query('BEGIN');
+    const g = await client.query('SELECT id FROM groups WHERE id = $1 FOR UPDATE', [req.params.id]);
+    if (!g.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Group not found.' });
+    }
+    const m = await client.query('SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2', [req.params.id, req.userId]);
+    if (!m.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(403).json(NOT_MEMBER);
+    }
+    // The sender is always the logged-in user. A retry with the same clientId inserts nothing and returns the original.
+    const ins = await client.query(
+      `INSERT INTO group_messages (group_id, sender_id, body, client_id) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (group_id, sender_id, client_id) DO NOTHING RETURNING id`,
+      [req.params.id, req.userId, text, b.clientId]
+    );
+    const row = ins.rows[0]
+      ? await client.query(`${MSG_SELECT} WHERE m.id = $1`, [ins.rows[0].id])
+      : await client.query(`${MSG_SELECT} WHERE m.group_id = $1 AND m.sender_id = $2 AND m.client_id = $3`, [req.params.id, req.userId, b.clientId]);
+    await client.query('COMMIT');
+    res.status(ins.rows[0] ? 201 : 200).json({ message: shapeMessage(row.rows[0], req.userId), ...(ins.rows[0] ? {} : { duplicate: true }) });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    if (err.code === '23503') return res.status(404).json({ error: 'Group not found.' });
+    sendError(res, err, 'POST /groups/:id/messages');
   } finally {
     if (client) client.release();
   }
