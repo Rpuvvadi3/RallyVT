@@ -8,6 +8,7 @@
 //   POST /groups/:id/join                                   -> { group }       (joining twice is a no-op)
 //   POST /groups/:id/leave                                  -> { ok, groupDeleted, newOwnerId }
 //   GET/POST /groups/:id/messages                           -> group chat, members only (documented further down)
+//   GET/POST/DELETE /groups/:id/events[/:eventId]           -> events linked to a group (see event-routes.js)
 // Owner leaving: ownership passes to the longest-standing admin, else the longest-standing member; if they were the
 // last member the group is deleted. A group therefore never ends up without an owner.
 const express = require('express');
@@ -222,6 +223,8 @@ router.post('/:id/leave', async (req, res) => {
     if (client) client.release();
   }
 });
+
+router.use('/:id/events', require('./event-routes')); // group events: GET/POST /groups/:id/events, DELETE /groups/:id/events/:eventId
 
 // ---- Group chat (group_messages in 005_groups.sql) ----------------------------------------------------------------------
 // Members only. Messages are polled: each carries a strictly increasing `seq`, and clients ask for "everything after the last

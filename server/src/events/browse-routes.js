@@ -377,3 +377,5 @@ router.post('/:id/invite/decline', async (req, res) => {
 });
 
 module.exports = router;
+// Shared with groups/event-routes.js, so group events use exactly the same visibility rules and response shape as /events
+module.exports.eventSql = { EVENT_SELECT, CAN_SEE, END_TIME, toEvent };
