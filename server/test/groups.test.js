@@ -13,6 +13,7 @@ const { uid, newUser } = H;
 // ---- helpers ----------------------------------------------------------------------------------------------------
 let server, base;
 test.before(async () => {
+  await H.lock();
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });

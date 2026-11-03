@@ -12,6 +12,7 @@ const real = { skip: !H.REAL && 'needs TEST_DATABASE_URL (real PostgreSQL)' };
 
 let server, base;
 test.before(async () => {
+  await H.lock();
   await new Promise((r) => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
