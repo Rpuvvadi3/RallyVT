@@ -2,7 +2,7 @@
 // Usage: DATABASE_URL=<local url> npm run db:run -- db/migrations/001_users_profiles.sql
 const fs = require('fs');
 const pool = require('../src/db');
-const { assertSafeTarget } = require('./db-guard');
+const { assertSafeTarget, isLocalUrl } = require('./db-guard');
 
 // Reads the file given on the command line and runs it
 async function main() {
@@ -10,6 +10,7 @@ async function main() {
   if (!file) {
     throw new Error('Give a .sql file to run, e.g. npm run db:run -- db/seed.sql');
   }
+  console.log(`Target: ${isLocalUrl(process.env.DATABASE_URL) ? 'LOCAL database' : 'NON-LOCAL (shared) database'}`);
   await pool.query(fs.readFileSync(file, 'utf8'));
   console.log('Ran', file);
 }

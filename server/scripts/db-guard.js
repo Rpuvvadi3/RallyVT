@@ -25,6 +25,10 @@ function isLocalUrl(url) {
 function assertSafeTarget(url, argv) {
   const shared = argv.includes('--shared');
   const args = argv.filter((a) => a !== '--shared');
+  // Rollback files delete data. They are for disposable local databases only: no flag or phrase unlocks them elsewhere.
+  if (args[0] && /rollback/i.test(args[0]) && !isLocalUrl(url)) {
+    throw new Error('Refusing to run SQL: rollback files are LOCAL TESTING ONLY and can never be run on a non-local (shared) database.');
+  }
   if (isLocalUrl(url)) {
     if (shared) throw new Error('--shared was given but DATABASE_URL points at a local database. Drop --shared.');
     return args;

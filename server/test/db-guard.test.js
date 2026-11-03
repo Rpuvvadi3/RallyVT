@@ -40,3 +40,12 @@ test('missing DATABASE_URL is refused (not treated as local)', () => {
 test('--shared on a local database is rejected', () => {
   assert.throws(() => assertSafeTarget(LOCAL, ['--shared', FILE]), /Drop --shared/);
 });
+
+test('rollback (data-deleting) files are refused on a non-local database, even with --shared and the approval phrase', () => {
+  const ROLLBACK = 'db/rollback/005_groups_DOWN_LOCAL_TEST_ONLY.sql';
+  assert.throws(() => assertSafeTarget(SHARED, [ROLLBACK]), /Refusing/);
+  process.env.ALLOW_SHARED_DB_MIGRATION = PHRASE;
+  assert.throws(() => assertSafeTarget(SHARED, ['--shared', ROLLBACK]), /LOCAL TESTING ONLY/);
+  assert.throws(() => assertSafeTarget(undefined, [ROLLBACK]), /Refusing/);
+  assert.deepEqual(assertSafeTarget(LOCAL, [ROLLBACK]), [ROLLBACK]); // fine on a local database
+});
