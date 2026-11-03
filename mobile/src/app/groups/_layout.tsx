@@ -9,6 +9,7 @@ import { Stack } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 
 import { rally } from '@/constants/event-theme';
+import { EventsProvider } from '@/lib/events/events-store';
 
 // Groups section: home (index), create, and group details ([id]). Opened by URL (/groups) for now;
 // it isn't linked from the bottom navigation yet.
@@ -28,5 +29,10 @@ export default function GroupsLayout() {
     );
   }
 
-  return <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: rally.surface } }} />;
+  // EventsProvider is the same events store the Events screens use: it lets Group Events reuse the regular event rows and RSVP
+  return (
+    <EventsProvider>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: rally.surface } }} />
+    </EventsProvider>
+  );
 }

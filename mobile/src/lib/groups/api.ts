@@ -1,6 +1,7 @@
 import { apiJson, ApiError } from '@/lib/api';
 import { clearSession } from '@/lib/auth/session';
 import type { IconName } from '@/lib/events/format';
+import type { RallyEvent } from '@/lib/events/types';
 import { router } from 'expo-router';
 
 // Response shapes of server/src/groups/routes.js (the Groups API)
@@ -116,6 +117,56 @@ export function newClientId(): string {
   bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// ---- Group events (GET/POST /groups/:id/events, DELETE /groups/:id/events/:eventId) ----
+// A group event is an ordinary event (same shape as GET /events) plus when/who linked it to the group
+export type GroupEvent = RallyEvent & { linkedAt: string; linkedBy: string };
+export type EventWhen = 'upcoming' | 'past' | 'all';
+
+export const canManageGroup = (g: Pick<Group, 'myRole'>) => g.myRole === 'owner' || g.myRole === 'admin';
+
+export function listGroupEvents(id: string, when: EventWhen = 'upcoming') {
+  return apiJson<{ events: GroupEvent[]; canManage: boolean }>(`/groups/${id}/events?when=${when}`);
+}
+
+// Linking twice is harmless: the server answers 200 with duplicate: true
+export function linkGroupEvent(id: string, eventId: string) {
+  return apiJson<{ event: RallyEvent; linkedAt: string; duplicate?: true }>(`/groups/${id}/events`, { method: 'POST', body: { eventId } });
+}
+
+// Removes only the link: the event itself is not deleted or cancelled
+export function unlinkGroupEvent(id: string, eventId: string) {
+  return apiJson<{ ok: true }>(`/groups/${id}/events/${eventId}`, { method: 'DELETE' });
+}
+
+// Plain-language reason a link/unlink failed. retryable = trying the same thing again could work (network or server trouble).
+export function describeLinkError(err: unknown): { message: string; retryable: boolean } {
+  if (err instanceof ApiError) {
+    const code = err.body?.code as string | undefined;
+    if (code === 'not-a-manager') return { message: 'Only the group owner or an admin can add events to this group.', retryable: false };
+    if (code === 'not-a-member') return { message: "You're not a member of this group anymore.", retryable: false };
+    if (code === 'not-event-host') return { message: 'You can only add events you are hosting.', retryable: false };
+    if (code === 'event-in-other-group') return { message: 'This event already belongs to another group.', retryable: false };
+    if (code === 'cancelled') return { message: 'This event was cancelled, so it can’t be added to a group.', retryable: false };
+    if (err.status === 404) return { message: "That group or event couldn't be found.", retryable: false };
+    if (err.status === 503) return { message: "Groups aren't set up on the server yet.", retryable: false };
+    if (err.status === 401) return { message: 'Please log in again.', retryable: false };
+    if (err.status === 0) return { message: "Couldn't reach the server.", retryable: true };
+    return { message: err.message, retryable: err.status >= 500 };
+  }
+  return { message: 'Something went wrong.', retryable: true };
+}
+
+// One-shot message for the next Group Details screen to show (e.g. after Create Group Event returns to it)
+let flash: string | null = null;
+export const setGroupFlash = (message: string) => {
+  flash = message;
+};
+export function takeGroupFlash() {
+  const m = flash;
+  flash = null;
+  return m;
 }
 
 export type GroupFailure = { message: string; setup: boolean; notFound: boolean; code?: string; status?: number };

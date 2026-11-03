@@ -5,10 +5,11 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 
 import { Dialog, type DialogOptions } from '@/components/events/dialog';
 import { TopBar } from '@/components/events/top-bar';
+import { GroupEventsSection } from '@/components/groups/group-events';
 import { EmptyBox, goBack, LoadBox, TypeChip } from '@/components/groups/group-parts';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { getSessionUser } from '@/lib/auth/session';
-import { describeError, getGroup, getMembers, joinGroup, leaveGroup, memberName, TYPE_META, type Group, type GroupFailure, type GroupMember } from '@/lib/groups/api';
+import { describeError, getGroup, getMembers, joinGroup, leaveGroup, memberName, takeGroupFlash, TYPE_META, type Group, type GroupFailure, type GroupMember } from '@/lib/groups/api';
 
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', member: 'Member' } as const;
 
@@ -62,6 +63,8 @@ export default function GroupDetailsScreen() {
   // Also reloads when returning to this screen
   useFocusEffect(
     useCallback(() => {
+      const flash = takeGroupFlash(); // e.g. "Event created and added to the group" after Create Group Event
+      if (flash) setNotice(flash);
       load();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id]),
@@ -198,6 +201,8 @@ export default function GroupDetailsScreen() {
                 <Text style={styles.joinText}>{busy ? 'Joining…' : 'Join group'}</Text>
               </Pressable>
             )}
+
+            {group.isMember && <GroupEventsSection group={group} />}
 
             <Text style={styles.section}>Members</Text>
             {group.isMember && members ? (
