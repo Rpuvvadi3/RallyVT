@@ -9,9 +9,10 @@ import { Stack } from 'expo-router';
 import { ActivityIndicator, View } from 'react-native';
 
 import { rally } from '@/constants/event-theme';
+import { ChatsProvider } from '@/lib/chat/chats-store';
 import { EventsProvider } from '@/lib/events/events-store';
 
-// Events section: browse (index), map, my events (mine), and event details ([id])
+// Events section: browse (index), map, my events (mine), messages, event details ([id]), and event chat (chat/[id])
 export default function EventsLayout() {
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,
@@ -30,13 +31,17 @@ export default function EventsLayout() {
 
   return (
     <EventsProvider>
+      <ChatsProvider>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: rally.surface } }}>
-        {/* The three tab screens swap without a slide; details slides in */}
+        {/* The tab screens swap without a slide; details and chats slide in */}
         <Stack.Screen name="index" options={{ animation: 'none' }} />
         <Stack.Screen name="map" options={{ animation: 'none' }} />
         <Stack.Screen name="mine" options={{ animation: 'none' }} />
+        <Stack.Screen name="messages" options={{ animation: 'none' }} />
         <Stack.Screen name="[id]" />
+        <Stack.Screen name="chat/[id]" />
       </Stack>
+      </ChatsProvider>
     </EventsProvider>
   );
 }

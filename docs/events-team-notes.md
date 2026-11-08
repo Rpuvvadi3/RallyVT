@@ -62,7 +62,17 @@ Events come back in the app's `RallyEvent` shape (`mobile/src/lib/events/types.t
 - Cancelling after the host's cancel deadline: not decided yet. For now it's allowed with a warning.
 
 ## Event chat / Messages
-- When an event ends, its chat closes and becomes read-only. The details page has a "View History" placeholder.
+- Run `npm run db:run -- db/migrations/004_event_chat.sql` once (adds `event_messages` and `event_chat_reads`).
+- Every event has one group chat (`server/src/chat/`, app: `app/events/chat/[id].tsx`, Messages tab: `app/events/messages.tsx`).
+- **Who's in it:** the host + everyone with an RSVP. Cancelling an RSVP removes you. Invited-but-not-accepted can't see it.
+  All rules are in `getChatAccess()` (`server/src/chat/access.js`).
+- **Posting:** while the event is active and not over. After it ends or is cancelled the chat is read-only (attendees keep
+  the history, since their RSVPs are kept).
+- **Deleting:** you can delete your own messages; the host can delete any. It shows "Message deleted" for everyone.
+- **Host edits/cancels** post a system line in the chat ("The host changed the time…") via `notifyParticipants()`.
+- **Live updates:** Socket.IO on the same port as the API (`server/src/chat/socket.js`). Each device joins a room for its
+  user, and new messages go to the chat's current members. Sending always goes through `POST /events/:id/messages`.
+  Rooms live in memory, so this assumes one server instance. If the live connection is down, the chat screen polls.
 - Hosts don't get notified when someone joins or cancels.
 
 ## Not built yet
