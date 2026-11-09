@@ -30,6 +30,7 @@ import {
   isPast,
   rsvpClosed,
   spotsLeft,
+  timeLeft,
   timeRange,
   walkMinutes,
 } from '@/lib/events/format';
@@ -37,6 +38,8 @@ import { openDirections, shareEvent } from '@/lib/events/links';
 import { useHostActions } from '@/lib/events/host-actions';
 import { isMine } from '@/lib/events/is-mine';
 import type { RallyEvent } from '@/lib/events/types';
+import { useNow } from '@/lib/events/use-now';
+import { waitlistState } from '@/lib/events/waitlist';
 
 function goBack() {
   if (router.canGoBack()) router.back();
@@ -88,8 +91,13 @@ export default function EventDetailsScreen() {
 
 function EventDetails({ event }: { event: RallyEvent }) {
   const insets = useSafeAreaInsets();
-  const { join, cancel, toggleSave, acceptInvite, declineInvite, deleteEvent, showToast, origin, originIsUser } = useEvents();
+  const { join, cancel, joinWaitlist, leaveWaitlist, claimSpot, toggleSave, acceptInvite, declineInvite, deleteEvent, showToast, origin, originIsUser } = useEvents();
   const { openEdit } = useHostActions();
+  const now = useNow(10_000); // keeps the reserved-spot countdown moving
+  const line = waitlistState(event, now);
+  const offerLeft = line === 'offer' && event.waitlistOfferExpiresAt ? timeLeft(event.waitlistOfferExpiresAt, now) : '';
+  const inLineLabel =
+    event.waitlistCount > 0 ? `${event.waitlistCount} ${event.waitlistCount === 1 ? 'person' : 'people'} in line` : 'Be first in line';
   const [showAttendees, setShowAttendees] = useState(false);
   const meta = CATEGORY_META[event.category];
   const live = isLive(event);
@@ -114,6 +122,12 @@ function EventDetails({ event }: { event: RallyEvent }) {
     ? cancelWindowOpen(event)
       ? `You're going! Free to cancel until ${cancelBy}`
       : `You're going! The cancel window closed ${cancelBy}`
+    : line === 'offer'
+      ? `Reserved just for you • ${offerLeft} to claim`
+    : line === 'waiting'
+      ? `You're #${event.waitlistPosition} in line • We'll notify you if a spot opens`
+    : line === 'joinable'
+      ? `All spots are taken • ${inLineLabel}`
     : closed
       ? `RSVPs closed at ${clock(deadline)}`
       : full
@@ -238,6 +252,10 @@ function EventDetails({ event }: { event: RallyEvent }) {
                       ? "⭐ You're hosting"
                       : going
                       ? "🎉 You're in!"
+                      : line === 'offer'
+                        ? `⚡ Spot reserved • ${offerLeft}`
+                      : line === 'waiting'
+                        ? `#${event.waitlistPosition} on waitlist`
                       : left == null
                         ? '✨ Open to all'
                         : left === 0
@@ -427,7 +445,55 @@ function EventDetails({ event }: { event: RallyEvent }) {
             </View>
             <Text style={styles.helper}>
               You&apos;re hosting • {event.goingCount} going • {event.savedCount} saved
+              {event.waitlistCount > 0 ? ` • ${event.waitlistCount} on waitlist` : ''}
             </Text>
+          </>
+        ) : line === 'offer' ? (
+          <>
+            <View style={styles.actionRow}>
+              <Pressable style={[styles.rsvpBtn, styles.declineBtn]} onPress={() => leaveWaitlist(event.id)} accessibilityRole="button">
+                <Text style={[styles.rsvpText, { color: rally.onSurfaceVariant }]}>Pass</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [styles.rsvpBtn, { flex: 2, backgroundColor: rally.secondary }, pressed && { transform: [{ scale: 0.98 }] }]}
+                onPress={() => claimSpot(event.id)}
+                accessibilityRole="button">
+                <MaterialIcons name="bolt" size={20} color={rally.white} />
+                <Text style={styles.rsvpText}>Claim Spot</Text>
+              </Pressable>
+            </View>
+            <Text style={[styles.helper, { color: rally.secondary }]}>{helper}</Text>
+          </>
+        ) : line === 'waiting' ? (
+          <>
+            <View style={styles.actionRow}>
+              <Pressable
+                onPress={() => leaveWaitlist(event.id)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.rsvpBtn, styles.rsvpBtnCancel, pressed && { transform: [{ scale: 0.98 }] }]}>
+                <MaterialIcons name="hourglass-top" size={20} color={rally.primary} />
+                <Text style={[styles.rsvpText, { color: rally.primary }]}>Leave Waitlist</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.helper}>{helper}</Text>
+          </>
+        ) : line === 'joinable' ? (
+          <>
+            <View style={styles.actionRow}>
+              {pendingInvite && (
+                <Pressable style={[styles.rsvpBtn, styles.declineBtn]} onPress={() => declineInvite(event.id)} accessibilityRole="button">
+                  <Text style={[styles.rsvpText, { color: rally.onSurfaceVariant }]}>Decline</Text>
+                </Pressable>
+              )}
+              <Pressable
+                onPress={() => joinWaitlist(event.id)}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.rsvpBtn, pendingInvite && { flex: 2 }, pressed && { transform: [{ scale: 0.98 }] }]}>
+                <MaterialIcons name="playlist-add" size={20} color={rally.white} />
+                <Text style={styles.rsvpText}>Join Waitlist</Text>
+              </Pressable>
+            </View>
+            <Text style={styles.helper}>{helper}</Text>
           </>
         ) : pendingInvite ? (
           <>

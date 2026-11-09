@@ -6,7 +6,8 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "db:check": "node scripts/check-db.js",
-    "db:run": "node scripts/run-sql.js"
+    "db:run": "node scripts/run-sql.js",
+    "test": "node --test test/waitlist-real.test.js"
   },
   "keywords": [],
   "author": "",

@@ -39,6 +39,9 @@ type EventsContextValue = {
   ensureEvent: (id: string) => Promise<void>; // fetch one event that isn't in the list yet
   join: (id: string) => Promise<void>;
   cancel: (id: string) => Promise<void>;
+  joinWaitlist: (id: string) => Promise<void>;
+  leaveWaitlist: (id: string) => Promise<boolean>; // leave the line or pass on a reserved spot; asks first. true once done
+  claimSpot: (id: string) => Promise<boolean>; // take the spot reserved for this user. true once they're going
   toggleSave: (id: string) => Promise<void>;
   loadAttendees: (id: string) => Promise<Person[]>;
   acceptInvite: (id: string) => Promise<void>;
@@ -212,6 +215,8 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       return event;
     } catch (err) {
       handleError(err);
+      // Refused because things moved on (the spot went, the event filled up): show what's true now
+      if (err instanceof ApiError && err.status === 409) setRefreshTick((n) => n + 1);
       return null;
     } finally {
       busy.current.delete(id);
@@ -256,6 +261,48 @@ export function EventsProvider({ children }: { children: ReactNode }) {
     if (!ok) return;
     const updated = await send(id, `/events/${id}/rsvp`, 'DELETE');
     if (updated && !updated.isGoing) showToast('RSVP cancelled. Spot freed up for fellow Hokies.');
+  }
+
+  // POST /events/:id/waitlist: get in line for a full event
+  async function joinWaitlist(id: string) {
+    const updated = await send(id, `/events/${id}/waitlist`, 'POST');
+    if (updated?.waitlistPosition) showToast(`You're #${updated.waitlistPosition} on the waitlist. We'll notify you if a spot opens.`);
+  }
+
+  // DELETE /events/:id/waitlist: leave the line, or pass on a reserved spot so it goes to the next person
+  async function leaveWaitlist(id: string) {
+    const event = events.find((e) => e.id === id);
+    const passing = !event || event.waitlistOfferExpiresAt != null;
+    const ok = await ask({
+      icon: passing ? 'event-busy' : 'hourglass-empty',
+      title: passing ? 'Pass on this spot?' : 'Leave the waitlist?',
+      message: passing
+        ? "It will go to the next person in line. You'd have to rejoin at the back to get another."
+        : "You'll lose your place in line. If you rejoin, you'll start at the back.",
+      confirmLabel: passing ? 'Pass' : 'Leave waitlist',
+      cancelLabel: passing ? 'Keep my spot' : 'Stay in line',
+      destructive: true,
+    });
+    if (!ok) return false;
+    const updated = await send(id, `/events/${id}/waitlist`, 'DELETE');
+    if (!updated) return false;
+    showToast(passing ? 'Spot passed to the next person.' : 'You left the waitlist.');
+    return true;
+  }
+
+  // POST /events/:id/waitlist/claim. Doesn't rely on the event being in the list, since this can start from a notification.
+  async function claimSpot(id: string) {
+    const updated = await send(id, `/events/${id}/waitlist/claim`, 'POST');
+    if (!updated?.isGoing) return false;
+    ask({
+      icon: 'celebration',
+      title: "You're in!",
+      message: cancelWindowOpen(updated)
+        ? `You claimed your spot. You can cancel until ${whenPhrase(cancelDeadline(updated))}.`
+        : 'You claimed your spot. The cancel window has closed, so the host is counting on you to show up.',
+      confirmLabel: 'Got it',
+    });
+    return true;
   }
 
   // POST / DELETE /events/:id/save
@@ -347,6 +394,9 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         ensureEvent,
         join,
         cancel,
+        joinWaitlist,
+        leaveWaitlist,
+        claimSpot,
         toggleSave,
         loadAttendees,
         acceptInvite,

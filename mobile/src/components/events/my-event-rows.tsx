@@ -19,8 +19,9 @@ import {
 } from '@/lib/events/format';
 import { useHostActions } from '@/lib/events/host-actions';
 import type { RallyEvent } from '@/lib/events/types';
+import { useWaitlistAction } from '@/lib/events/waitlist';
 
-import { RsvpButton } from './event-card';
+import { RsvpButton, WaitlistButton } from './event-card';
 import { IconButton } from './icon-button';
 
 export const byStart = (a: RallyEvent, b: RallyEvent) => startTime(a) - startTime(b);
@@ -95,6 +96,7 @@ export function EventRow({ event }: { event: RallyEvent }) {
   const pendingInvite = invite && event.isInvited && !going && !done;
   const left = spotsLeft(event);
   const disabledLabel = left === 0 ? 'Full' : rsvpClosed(event) ? 'Closed' : null;
+  const waitlist = useWaitlistAction(event);
 
   const right = done ? null : invite ? null : event.isSaved ? (
     <IconButton icon="bookmark" label="Remove from saved" onPress={() => toggleSave(event.id)} size={18} color={rally.primary} style={styles.roundBtn} />
@@ -139,14 +141,20 @@ export function EventRow({ event }: { event: RallyEvent }) {
             <Pressable style={styles.declineBtn} onPress={() => declineInvite(event.id)} accessibilityRole="button">
               <Text style={[styles.btnText, { color: rally.onSurfaceVariant }]}>Decline</Text>
             </Pressable>
-            <Pressable
-              style={[styles.acceptBtn, disabledLabel && { backgroundColor: rally.surfaceDim }]}
-              disabled={!!disabledLabel}
-              onPress={() => acceptInvite(event.id)}
-              accessibilityRole="button">
-              <Text style={[styles.btnText, { color: rally.white }]}>{disabledLabel ?? 'Accept'}</Text>
-            </Pressable>
+            {waitlist ? (
+              <WaitlistButton action={waitlist} />
+            ) : (
+              <Pressable
+                style={[styles.acceptBtn, disabledLabel && { backgroundColor: rally.surfaceDim }]}
+                disabled={!!disabledLabel}
+                onPress={() => acceptInvite(event.id)}
+                accessibilityRole="button">
+                <Text style={[styles.btnText, { color: rally.white }]}>{disabledLabel ?? 'Accept'}</Text>
+              </Pressable>
+            )}
           </View>
+        ) : waitlist ? (
+          <WaitlistButton action={waitlist} />
         ) : (
           !done && <RsvpButton going={going} disabledLabel={disabledLabel} onJoin={() => join(event.id)} onCancel={() => cancel(event.id)} />
         )}

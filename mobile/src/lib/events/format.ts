@@ -57,8 +57,25 @@ export function cancelWindowOpen(e: RallyEvent, now = Date.now()) {
   return now < new Date(cancelDeadline(e)).getTime();
 }
 
+// Spots anyone can take. A spot reserved for someone on the waitlist is already spoken for.
 export function spotsLeft(e: RallyEvent) {
-  return e.capacity == null ? null : Math.max(e.capacity - e.goingCount, 0);
+  return e.capacity == null ? null : Math.max(e.capacity - e.goingCount - (e.heldCount ?? 0), 0);
+}
+
+// "12m left", "1h 5m left", "Under 1m left"
+export function timeLeft(iso: string, now = Date.now()) {
+  const mins = Math.floor((new Date(iso).getTime() - now) / MINUTE);
+  if (mins < 1) return 'Under 1m left';
+  return mins < 60 ? `${mins}m left` : `${Math.floor(mins / 60)}h ${mins % 60}m left`;
+}
+
+// "Just now", "5m ago", "3h ago", "2d ago"
+export function timeAgo(iso: string, now = Date.now()) {
+  const mins = Math.floor((now - new Date(iso).getTime()) / MINUTE);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  return hrs < 24 ? `${hrs}h ago` : `${Math.floor(hrs / 24)}d ago`;
 }
 
 function sameDay(a: Date, b: Date) {

@@ -36,6 +36,7 @@ import { groupByLocation, inBounds, type Bounds } from '@/lib/events/map-groups'
 import { isMine } from '@/lib/events/is-mine';
 import { useNow } from '@/lib/events/use-now';
 import type { EventCategory, RallyEvent } from '@/lib/events/types';
+import { useWaitlistAction } from '@/lib/events/waitlist';
 
 type Category = 'all' | 'live' | EventCategory;
 
@@ -297,7 +298,8 @@ function PreviewCard({
   const live = isLive(event);
   const left = spotsLeft(event);
   const going = event.isGoing;
-  const blocked = !going && (left === 0 || rsvpClosed(event));
+  const waitlist = useWaitlistAction(event);
+  const blocked = !going && !waitlist && (left === 0 || rsvpClosed(event));
   const meta = CATEGORY_META[event.category];
 
   return (
@@ -386,7 +388,7 @@ function PreviewCard({
             ) : (
               <Pressable
                 disabled={blocked}
-                onPress={() => (going ? cancel(event.id) : join(event.id))}
+                onPress={() => (waitlist ? waitlist.onPress() : going ? cancel(event.id) : join(event.id))}
                 accessibilityRole="button"
                 style={[
                   styles.actionBtn,
@@ -394,9 +396,9 @@ function PreviewCard({
                     ? { backgroundColor: rally.surfaceContainerLowest, borderWidth: 1.5, borderColor: rally.primary }
                     : { backgroundColor: blocked ? rally.surfaceDim : rally.primaryContainer },
                 ]}>
-                <MaterialIcons name={going ? 'event-busy' : 'add-circle'} size={18} color={going ? rally.primary : rally.white} />
+                <MaterialIcons name={going ? 'event-busy' : waitlist ? 'hourglass-top' : 'add-circle'} size={18} color={going ? rally.primary : rally.white} />
                 <Text style={[styles.actionText, { color: going ? rally.primary : rally.white }]}>
-                  {going ? 'Cancel RSVP' : blocked ? (left === 0 ? 'Full' : 'Closed') : 'Quick RSVP'}
+                  {going ? 'Cancel RSVP' : waitlist ? waitlist.label : blocked ? (left === 0 ? 'Full' : 'Closed') : 'Quick RSVP'}
                 </Text>
               </Pressable>
             )}

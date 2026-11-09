@@ -40,6 +40,10 @@ export type RallyEvent = {
   status: 'active' | 'cancelled';
   host: EventHost; // joined from profiles
   goingCount: number; // computed: count of event_rsvps rows
+  waitlistCount: number; // computed: people in line, including anyone holding a reserved spot
+  heldCount: number; // computed: spots reserved for someone on the waitlist (taken for everyone else)
+  waitlistPosition: number | null; // the current user's number in line, or null if they aren't in it
+  waitlistOfferExpiresAt: string | null; // set while a spot is reserved for the current user
   savedCount: number; // computed: count of event_saves rows (for the host)
   friendsGoing: Person[]; // computed for the current user (placeholder until friends exist)
   isGoing: boolean; // current user has an event_rsvps row

@@ -4,21 +4,21 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
-import { useOptionalEvents } from '@/lib/events/events-store';
+import { useUnreadCount } from '@/lib/notifications/api';
 
 import { IconButton } from './icon-button';
 
 type TopBarProps = {
   title: string;
   showLocation?: boolean; // "Blacksburg • VT Campus" line above the title
+  showBell?: boolean; // off on the Notifications screen itself
   onBack?: () => void;
 };
 
 // App header from the wireframes: wordmark, page title, notifications, profile
-export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
+export function TopBar({ title, showLocation = true, showBell = true, onBack }: TopBarProps) {
   const insets = useSafeAreaInsets();
-  // Also used outside the events screens (Create Event), where there's no events store to show a toast
-  const showToast = useOptionalEvents()?.showToast;
+  const unread = useUnreadCount();
 
   return (
     <View style={[styles.bar, { paddingTop: insets.top }]}>
@@ -43,14 +43,15 @@ export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
           </View>
         </View>
         <View style={styles.right}>
-          {/* TODO: hook up notifications once that page is merged in */}
-          <IconButton
-            icon="notifications-none"
-            label="Notifications"
-            onPress={() => showToast?.('Notifications are coming soon')}
-            style={styles.iconBtn}>
-            <View style={styles.badgeDot} />
-          </IconButton>
+          {showBell && (
+            <IconButton
+              icon={unread > 0 ? 'notifications' : 'notifications-none'}
+              label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+              onPress={() => router.push('/events/notifications')}
+              style={styles.iconBtn}>
+              {unread > 0 && <View style={styles.badgeDot} />}
+            </IconButton>
+          )}
           <IconButton
             icon="person"
             label="Profile"

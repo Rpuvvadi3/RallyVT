@@ -6,6 +6,7 @@ const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { notifyParticipants } = require('../notifications/notify');
 const { validateEvent, startIsPast } = require('./validate');
+const { inLine, countHeld, settleWaitlist, useOffer, removeOfferCard } = require('./waitlist');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -27,7 +28,13 @@ const EVENT_SELECT = `
          (SELECT count(*) FROM event_invites i WHERE i.event_id = e.id)::int AS invited_count,
          EXISTS (SELECT 1 FROM event_rsvps r WHERE r.event_id = e.id AND r.user_id = $1) AS is_going,
          EXISTS (SELECT 1 FROM event_saves s WHERE s.event_id = e.id AND s.user_id = $1) AS is_saved,
-         EXISTS (SELECT 1 FROM event_invites i WHERE i.event_id = e.id AND i.user_id = $1) AS is_invited
+         EXISTS (SELECT 1 FROM event_invites i WHERE i.event_id = e.id AND i.user_id = $1) AS is_invited,
+         (SELECT count(*) FROM event_waitlist w WHERE w.event_id = e.id AND ${inLine('w')})::int AS waitlist_count,
+         (SELECT count(*) FROM event_waitlist w WHERE w.event_id = e.id AND w.offer_expires_at > now())::int AS held_count,
+         (SELECT count(*) FROM event_waitlist w JOIN event_waitlist me ON me.event_id = w.event_id AND me.user_id = $1
+          WHERE w.event_id = e.id AND w.seq <= me.seq AND ${inLine('w')} AND ${inLine('me')})::int AS waitlist_position,
+         (SELECT w.offer_expires_at FROM event_waitlist w
+          WHERE w.event_id = e.id AND w.user_id = $1 AND w.offer_expires_at > now()) AS waitlist_offer_expires_at
   FROM events e
   JOIN users hu ON hu.id = e.host_id
   LEFT JOIN profiles hp ON hp.user_id = e.host_id`;
@@ -75,6 +82,10 @@ function toEvent(row, userId) {
       hostedCount: row.host_hosted_count,
     },
     goingCount: row.going_count,
+    waitlistCount: row.waitlist_count,
+    heldCount: row.held_count, // spots reserved for someone on the waitlist: taken for everyone else
+    waitlistPosition: row.waitlist_position || null, // the current user's number in line, or null
+    waitlistOfferExpiresAt: row.waitlist_offer_expires_at, // set while a spot is reserved for the current user
     // Only the host sees how many people saved or were invited
     savedCount: isHost ? row.saved_count : 0,
     invitedCount: isHost ? row.invited_count : 0,
@@ -169,6 +180,8 @@ router.get('/:id/attendees', async (req, res) => {
 // Runs fn inside a transaction with the event row locked, so two people can't take the last spot at once.
 // fn returns { status, error } to refuse, or nothing to commit. Answers with the updated event, plus whatever
 // afterCommit returns (it runs once the change is saved, e.g. to notify participants).
+// The waitlist is brought up to date before fn, so fn sees true numbers, and again after, so any spot fn freed (a cancelled
+// RSVP, a higher capacity) goes straight to the next person in line. A refusal only undoes fn's changes, not the first update.
 async function withLockedEvent(req, res, what, fn, afterCommit) {
   let client;
   try {
@@ -183,12 +196,20 @@ async function withLockedEvent(req, res, what, fn, afterCommit) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Event not found.' });
     }
+    await settleWaitlist(client, event.id);
+    await client.query('SAVEPOINT before_change');
     const refusal = await fn(client, event);
     if (refusal) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK TO SAVEPOINT before_change');
+      await client.query('COMMIT');
       return res.status(refusal.status).json({ error: refusal.error, code: refusal.code, fields: refusal.fields });
     }
+    await settleWaitlist(client, event.id);
     await client.query('COMMIT');
+    // Give the connection back before asking for another. Holding it here freezes the server for good once every connection
+    // in the pool is doing the same thing, e.g. a burst of people joining one event.
+    client.release();
+    client = null;
     const extra = afterCommit ? await afterCommit(event) : {};
     res.json({ event: await loadEvent(db, req.params.id, req.userId), ...extra });
   } catch (err) {
@@ -215,16 +236,67 @@ router.post('/:id/rsvp', (req, res) =>
     if (event.end_time <= now()) return { status: 409, error: 'This rally has ended.', code: 'ended' };
     const already = await client.query('SELECT 1 FROM event_rsvps WHERE event_id = $1 AND user_id = $2', [event.id, req.userId]);
     if (already.rowCount > 0) return null; // already going: nothing to change
-    if (event.visibility === 'invite_only') {
-      const invited = await client.query('SELECT 1 FROM event_invites WHERE event_id = $1 AND user_id = $2', [event.id, req.userId]);
-      if (invited.rowCount === 0) return { status: 403, error: 'This rally is invite only.', code: 'not-invited' };
+    const notAllowed = await refuseUnlessCanJoin(client, event, req.userId);
+    if (notAllowed) return notAllowed;
+    // A spot reserved for this user is theirs, however full the event looks
+    const hadOffer = await useOffer(client, event.id, req.userId);
+    if (!hadOffer && (await spotsFree(client, event)) <= 0) {
+      return { status: 409, error: 'This rally is full.', code: 'full' };
     }
-    // RSVPs close at the host's deadline, or when the event ends if there isn't one
-    const closesAt = event.rsvp_deadline || event.end_time;
-    if (closesAt <= now()) return { status: 409, error: 'RSVPs for this rally are closed.', code: 'closed' };
-    if (event.capacity != null) {
-      const going = await client.query('SELECT count(*)::int AS n FROM event_rsvps WHERE event_id = $1', [event.id]);
-      if (going.rows[0].n >= event.capacity) return { status: 409, error: 'This rally is full.', code: 'full' };
+    await client.query('INSERT INTO event_rsvps (event_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [event.id, req.userId]);
+    return null;
+  })
+);
+
+// Invites and the RSVP deadline apply to RSVPing and to getting in line alike
+async function refuseUnlessCanJoin(client, event, userId) {
+  if (event.visibility === 'invite_only') {
+    const invited = await client.query('SELECT 1 FROM event_invites WHERE event_id = $1 AND user_id = $2', [event.id, userId]);
+    if (invited.rowCount === 0) return { status: 403, error: 'This rally is invite only.', code: 'not-invited' };
+  }
+  // RSVPs close at the host's deadline, or when the event ends if there isn't one
+  const closesAt = event.rsvp_deadline || event.end_time;
+  if (closesAt <= now()) return { status: 409, error: 'RSVPs for this rally are closed.', code: 'closed' };
+  return null;
+}
+
+// Spots anyone can take: capacity minus people going and spots reserved for someone. Infinity = no capacity set.
+async function spotsFree(client, event) {
+  if (event.capacity == null) return Infinity;
+  const going = await client.query('SELECT count(*)::int AS n FROM event_rsvps WHERE event_id = $1', [event.id]);
+  return event.capacity - going.rows[0].n - (await countHeld(client, event.id));
+}
+
+// POST /events/:id/waitlist: get in line for a full event
+router.post('/:id/waitlist', (req, res) =>
+  withLockedEvent(req, res, 'POST /events/:id/waitlist', async (client, event) => {
+    if (event.host_id === req.userId) return { status: 400, error: "You're hosting this rally.", code: 'host' };
+    if (event.status !== 'active') return { status: 409, error: 'This rally was cancelled.', code: 'cancelled' };
+    if (event.end_time <= now()) return { status: 409, error: 'This rally has ended.', code: 'ended' };
+    const already = await client.query('SELECT 1 FROM event_rsvps WHERE event_id = $1 AND user_id = $2', [event.id, req.userId]);
+    if (already.rowCount > 0) return { status: 409, error: "You're already going to this rally.", code: 'going' };
+    const notAllowed = await refuseUnlessCanJoin(client, event, req.userId);
+    if (notAllowed) return notAllowed;
+    if ((await spotsFree(client, event)) > 0) return { status: 409, error: 'This rally has open spots, so you can RSVP now.', code: 'spots-open' };
+    await client.query('INSERT INTO event_waitlist (event_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [event.id, req.userId]);
+    return null;
+  })
+);
+
+// DELETE /events/:id/waitlist: leave the line, or pass on a reserved spot. Either way, the next person moves up.
+router.delete('/:id/waitlist', (req, res) =>
+  withLockedEvent(req, res, 'DELETE /events/:id/waitlist', async (client, event) => {
+    await client.query('DELETE FROM event_waitlist WHERE event_id = $1 AND user_id = $2', [event.id, req.userId]);
+    await removeOfferCard(client, event.id, req.userId);
+    return null;
+  })
+);
+
+// POST /events/:id/waitlist/claim: take the spot reserved for this user
+router.post('/:id/waitlist/claim', (req, res) =>
+  withLockedEvent(req, res, 'POST /events/:id/waitlist/claim', async (client, event) => {
+    if (!(await useOffer(client, event.id, req.userId))) {
+      return { status: 409, error: 'This reserved spot is no longer available.', code: 'offer-gone' };
     }
     await client.query('INSERT INTO event_rsvps (event_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [event.id, req.userId]);
     return null;
@@ -283,8 +355,8 @@ function refuseUnlessEditable(event, userId, verb) {
 
 // PATCH /events/:id: the host changes their event. Same body and rules as POST /events, except:
 // visibility and the invite list can't be changed here, a start time that didn't move may already be past
-// (so a live rally can still be edited), and capacity can't drop below the people already going.
-// Everyone going is notified when anything changed. Answers { event, changes, notifiedCount }.
+// (so a live rally can still be edited), and capacity can't drop below the spots already taken or reserved.
+// Everyone going or on the waitlist is notified when anything changed. Answers { event, changes, notifiedCount }.
 router.patch('/:id', (req, res) => {
   let changes = [];
   let title = '';
@@ -304,9 +376,13 @@ router.patch('/:id', (req, res) => {
       }
       if (value.capacity != null) {
         const going = await client.query('SELECT count(*)::int AS n FROM event_rsvps WHERE event_id = $1', [event.id]);
-        if (value.capacity < going.rows[0].n) {
-          const n = going.rows[0].n;
-          return { status: 400, error: 'Please fix the highlighted fields.', fields: { capacity: `${n} ${n === 1 ? 'person is' : 'people are'} already going, so capacity can't be lower than ${n}.` } };
+        const held = await countHeld(client, event.id);
+        const n = going.rows[0].n + held;
+        if (value.capacity < n) {
+          const taken = held > 0
+            ? `${n} ${n === 1 ? 'spot is' : 'spots are'} taken or reserved`
+            : `${n} ${n === 1 ? 'person is' : 'people are'} already going`;
+          return { status: 400, error: 'Please fix the highlighted fields.', fields: { capacity: `${taken}, so capacity can't be lower than ${n}.` } };
         }
       }
 
@@ -326,16 +402,17 @@ router.patch('/:id', (req, res) => {
     },
     async (event) => ({
       changes,
-      notifiedCount: changes.length > 0 ? await notifyParticipants(event.id, 'edited', { title, changes }) : 0,
+      notifiedCount: changes.length > 0 ? await notifyParticipants(event.id, 'edited', { title, changes, hostId: event.host_id }) : 0,
     })
   );
 });
 
 // DELETE /events/:id: the host deletes their event. It's kept as status 'cancelled' (not erased) so the people
-// going see it as cancelled in My Events / History instead of it silently vanishing. Everyone going is notified.
-// Answers { event, notifiedCount }.
-router.delete('/:id', (req, res) =>
-  withLockedEvent(
+// going see it as cancelled in My Events / History instead of it silently vanishing. Everyone going or on the waitlist is
+// notified, and the waitlist is cleared. Answers { event, notifiedCount }.
+router.delete('/:id', (req, res) => {
+  let waitlisted = [];
+  return withLockedEvent(
     req,
     res,
     'DELETE /events/:id',
@@ -343,13 +420,19 @@ router.delete('/:id', (req, res) =>
       const refusal = refuseUnlessEditable(event, req.userId, 'delete');
       if (refusal) return refusal;
       await client.query(`UPDATE events SET status = 'cancelled', updated_at = now() WHERE id = $1`, [event.id]);
+      const cleared = await client.query('DELETE FROM event_waitlist WHERE event_id = $1 RETURNING user_id', [event.id]);
+      waitlisted = cleared.rows.map((row) => row.user_id);
+      for (const userId of waitlisted) await removeOfferCard(client, event.id, userId);
       return null;
     },
-    async (event) => ({ notifiedCount: await notifyParticipants(event.id, 'cancelled', { title: event.title }) })
-  )
-);
+    async (event) => ({
+      notifiedCount: await notifyParticipants(event.id, 'cancelled', { title: event.title, hostId: event.host_id, alsoNotify: waitlisted }),
+    })
+  );
+});
 
-// POST /events/:id/invite/decline: removes the invite (only while not going). The host isn't notified.
+// POST /events/:id/invite/decline: removes the invite (only while not going), and their place in line if they had one (the
+// next person gets any reserved spot within a minute, from the scheduler). The host isn't notified.
 router.post('/:id/invite/decline', async (req, res) => {
   try {
     const { rowCount } = await db.query(
@@ -359,6 +442,7 @@ router.post('/:id/invite/decline', async (req, res) => {
       [req.params.id, req.userId]
     );
     if (rowCount === 0) return res.status(404).json({ error: 'No invite to decline.' });
+    await db.query('DELETE FROM event_waitlist WHERE event_id = $1 AND user_id = $2', [req.params.id, req.userId]);
     res.json({ ok: true });
   } catch (err) {
     sendError(res, err, 'POST /events/:id/invite/decline');

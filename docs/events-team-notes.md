@@ -28,6 +28,8 @@ They load real data from the server (`GET /events` and friends, below). These ar
 | `GET /events/:id` | One event (invite-only ones only for the host, invitees, and people going) |
 | `GET /events/:id/attendees` | Who's going |
 | `POST /events/:id/rsvp` / `DELETE` | Join / cancel. Server checks: not your own event, not cancelled/ended, invite required for invite-only, RSVP deadline, capacity (row lock so two people can't take the last spot). Can't cancel after the event ended (attendance history). |
+| `POST /events/:id/waitlist` / `DELETE` | Get in line for a full event / leave the line or pass on a reserved spot. See `docs/notifications-team-notes.md`. |
+| `POST /events/:id/waitlist/claim` | Take the spot reserved for you |
 | `POST /events/:id/save` / `DELETE` | Bookmark ("interested") |
 | `POST /events/:id/invite/decline` | Decline an invite (removes it; the host isn't notified) |
 | `PATCH /events/:id` | Host edits their event (same body as `POST /events`). Visibility and invites can't change; capacity can't go below the number going; a start time that didn't move may be past (live rallies can be edited); no edits once ended or cancelled. Returns `{ event, changes, notifiedCount }`. |
@@ -43,8 +45,8 @@ Events come back in the app's `RallyEvent` shape (`mobile/src/lib/events/types.t
   `PATCH`). No drafts or "Happening Right Now" while editing, and visibility is shown locked.
 - **Delete:** the trash button on the host's Event Details. An "are you sure?" popup says how many people signed up,
   then `DELETE` (store action `deleteEvent`).
-- **Notifications for edit/delete:** `server/src/notifications/notify.js` `notifyParticipants()` is a stub that only
-  logs who would be told (everyone going). Whoever builds notifications replaces the log with real delivery.
+- **Notifications for edit/delete:** `notifyParticipants()` in `server/src/notifications/notify.js` tells everyone going
+  or on the waitlist. See `docs/notifications-team-notes.md`.
 - **Not done yet:** the **cancel deadline** / **RSVP deadline** fields (the columns exist; the form doesn't set them yet).
 - Cancel deadline (`events.cancel_deadline`): empty = guests can cancel until it starts; can't be after `starts_at`.
 - RSVP deadline (`rsvp_deadline`): empty = people can join until it ends. After it, the event still shows in Happening
