@@ -6,7 +6,7 @@ import {
 } from '@expo-google-fonts/plus-jakarta-sans';
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState } from 'react';
 import {
@@ -21,6 +21,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { FriendsPanel } from '@/components/friends/friends-panel';
 import { API_URL, colors } from '@/constants/colors';
 import { ApiError, apiJson, authHeaders, photoFile, resolveImageUrl } from '@/lib/api';
 import { clearSession, getSessionUser } from '@/lib/auth/session';
@@ -63,7 +64,39 @@ async function logOut() {
   router.replace('/auth');
 }
 
-// Profile setup page: photo, name, pronouns, year, major, bio, interests
+// Which tab of the profile page is showing
+type Tab = 'profile' | 'friends';
+
+// Back button plus the "Profile | Friends" tabs, shown at the top of both tabs
+function PageTop({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
+  return (
+    <>
+      <Pressable
+        style={styles.backButton}
+        onPress={goBack}
+        accessibilityRole="button"
+        accessibilityLabel="Go back">
+        <MaterialIcons name="arrow-back" size={22} color={colors.textDark} />
+      </Pressable>
+      <View style={styles.tabs}>
+        {(['profile', 'friends'] as const).map((item) => (
+          <Pressable
+            key={item}
+            style={[styles.tab, tab === item && styles.tabActive]}
+            onPress={() => onChange(item)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === item }}>
+            <Text style={[styles.tabText, tab === item && styles.selectedText]}>
+              {item === 'profile' ? 'Profile' : 'Friends'}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </>
+  );
+}
+
+// Profile setup page: photo, name, pronouns, year, major, bio, interests (plus a Friends tab)
 export default function ProfileSetupScreen() {
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,
@@ -85,6 +118,9 @@ export default function ProfileSetupScreen() {
   // Photo already on the account (from sign up or an earlier save); a new pick replaces it
   const [existingPhotoUrl, setExistingPhotoUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  // Opening /profile-setup?tab=friends starts on the Friends tab
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const [tab, setTab] = useState<Tab>(params.tab === 'friends' ? 'friends' : 'profile');
 
   // Fill the form with what's already saved (or what was entered at sign up)
   useEffect(() => {
@@ -120,6 +156,20 @@ export default function ProfileSetupScreen() {
     return (
       <SafeAreaView style={[styles.screen, styles.center, { flex: 1 }]}>
         <ActivityIndicator color={colors.maroon} />
+      </SafeAreaView>
+    );
+  }
+
+  // Friends tab: search, requests, and friends list instead of the form
+  if (tab === 'friends') {
+    return (
+      <SafeAreaView style={styles.screen}>
+        <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+          <View style={styles.page}>
+            <PageTop tab={tab} onChange={setTab} />
+            <FriendsPanel />
+          </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
@@ -201,13 +251,7 @@ export default function ProfileSetupScreen() {
     <SafeAreaView style={styles.screen}>
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <View style={styles.page}>
-          <Pressable
-            style={styles.backButton}
-            onPress={goBack}
-            accessibilityRole="button"
-            accessibilityLabel="Go back">
-            <MaterialIcons name="arrow-back" size={22} color={colors.textDark} />
-          </Pressable>
+          <PageTop tab={tab} onChange={setTab} />
 
           {/* Header */}
           <View style={styles.headerRow}>
@@ -410,6 +454,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.card,
+  },
+  tabs: {
+    flexDirection: 'row',
+    gap: 4,
+    padding: 4,
+    borderRadius: 999,
+    backgroundColor: colors.chip,
+  },
+  tab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  tabActive: {
+    backgroundColor: colors.maroon,
+  },
+  tabText: {
+    fontFamily: 'PlusJakartaSans_600SemiBold',
+    fontSize: 14,
+    color: colors.textDark,
   },
   headerRow: {
     flexDirection: 'row',
