@@ -6,8 +6,10 @@ const VISIBILITIES = ['public', 'invite_only'];
 const TAG_RE = /^[a-z0-9-]{1,30}$/;
 const VT_EMAIL_RE = /^[a-z0-9._-]+@vt\.edu$/;
 
-// Blacksburg area (town, campus, nearby trails). Only a sanity bound: the app picks from a fixed location list.
-const BOUNDS = { minLat: 37.17, maxLat: 37.3, minLon: -80.5, maxLon: -80.36 };
+// The contiguous United States. Only a sanity bound: locations come from Google Places search or the campus quick-picks
+// (both of which hand the app real coordinates), so this just rejects nonsense such as 0,0 or another continent.
+const BOUNDS = { minLat: 24, maxLat: 50, minLon: -125, maxLon: -66 };
+const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
 const TITLE_MAX = 60;
 const DESCRIPTION_MAX = 1000;
@@ -88,6 +90,23 @@ function validateEvent(body, now = new Date()) {
     else if (endsAt.getTime() - startsAt.getTime() > MAX_DURATION_MS) errors.endsAt = 'Events can last at most 24 hours.';
   }
 
+  // Optional sign-up and cancellation deadlines. null means the defaults: RSVPs stay open until the event ends and
+  // guests can cancel until it starts. The DB also enforces cancel_deadline <= starts_at.
+  const deadlinesProvided = 'rsvpDeadline' in b || 'cancelDeadline' in b;
+  const rsvpDeadline = b.rsvpDeadline == null ? null : parseDate(b.rsvpDeadline);
+  const cancelDeadline = b.cancelDeadline == null ? null : parseDate(b.cancelDeadline);
+  if (b.rsvpDeadline != null && !rsvpDeadline) {
+    errors.rsvpDeadline = 'Choose a valid RSVP deadline.';
+  } else if (rsvpDeadline && startsAt) {
+    const eventEnd = endsAt || new Date(startsAt.getTime() + TWO_HOURS_MS); // same end rule the join/RSVP route uses
+    if (rsvpDeadline.getTime() > eventEnd.getTime()) errors.rsvpDeadline = 'RSVPs must close before the event ends.';
+  }
+  if (b.cancelDeadline != null && !cancelDeadline) {
+    errors.cancelDeadline = 'Choose a valid cancellation deadline.';
+  } else if (cancelDeadline && startsAt && cancelDeadline.getTime() > startsAt.getTime()) {
+    errors.cancelDeadline = 'The cancellation deadline must be before the event starts.';
+  }
+
   const locationName = text(b.locationName);
   if (!locationName) errors.location = 'Pick a location.';
   else if (locationName.length > LOCATION_NAME_MAX) errors.location = 'Location name is too long.';
@@ -100,7 +119,7 @@ function validateEvent(body, now = new Date()) {
     latitude < BOUNDS.minLat || latitude > BOUNDS.maxLat ||
     longitude < BOUNDS.minLon || longitude > BOUNDS.maxLon
   ) {
-    errors.location = 'Pick one of the supported Blacksburg locations.';
+    errors.location = 'Pick a location with valid coordinates.';
   }
 
   let locationDetails = null;
@@ -149,6 +168,9 @@ function validateEvent(body, now = new Date()) {
       tags,
       startsAt,
       endsAt,
+      rsvpDeadline,
+      cancelDeadline,
+      deadlinesProvided,
       locationName,
       locationDetails,
       latitude,

@@ -10,7 +10,7 @@ const isLocal = url && ['localhost', '127.0.0.1', '::1', '[::1]'].includes(new U
 if (url && !isLocal) throw new Error('TEST_DATABASE_URL must be a local database: these tests delete data.');
 const real = { skip: !isLocal && 'needs TEST_DATABASE_URL (local PostgreSQL)' };
 
-let db, app, tokens, scheduler, waitlist, notify, server, base;
+let db, app, tokens, scheduler, waitlist, notify, server, base, lockClient;
 let counter = 0;
 
 test.before(async () => {
@@ -24,6 +24,10 @@ test.before(async () => {
   scheduler = require('../src/notifications/scheduler');
   waitlist = require('../src/events/waitlist');
   notify = require('../src/notifications/notify');
+  // The other real-database test files run at the same time and take this lock for their whole run (test/harness.js).
+  // These tests wipe tables, so they wait for it too.
+  lockClient = await db.connect();
+  await lockClient.query('SELECT pg_advisory_lock(727001)');
   await new Promise((resolve) => { server = app.listen(0, resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -31,6 +35,8 @@ test.before(async () => {
 test.after(async () => {
   if (!isLocal) return;
   server.close();
+  await lockClient.query('SELECT pg_advisory_unlock(727001)');
+  lockClient.release();
   await db.end();
 });
 
