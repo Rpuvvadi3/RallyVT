@@ -6,7 +6,11 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "db:check": "node scripts/check-db.js",
-    "db:run": "node scripts/run-sql.js"
+    "db:run": "node scripts/run-sql.js",
+    "test": "node --test test/groups.test.js test/groups-real.test.js test/groups-chat.test.js test/groups-events.test.js test/drafts.test.js test/db-guard.test.js",
+    "db:verify-local": "node scripts/verify-migrations-local.js",
+    "db:verify-rollback-local": "node scripts/verify-rollback-local.js",
+    "db:snapshot": "node scripts/db-snapshot.js"
   },
   "keywords": [],
   "author": "",
