@@ -38,44 +38,48 @@ export function NotificationCard({
   const offerOver = item.type === 'waitlist_offer' && !canClaim && !claimed;
   const body = offerOver ? 'This reserved spot is no longer available.' : item.body;
 
+  // The card itself isn't a button: the tappable part (opens the event) and the Dismiss / Pass / Claim buttons sit side by
+  // side, because a button inside a button is invalid on web and confuses screen readers.
   return (
-    <Pressable
-      onPress={onOpen}
-      accessibilityRole="button"
-      accessibilityLabel={`${item.read ? '' : 'Unread. '}${item.title}. ${body ?? ''}`}
-      style={({ pressed }) => [styles.card, !item.read && styles.unread, pressed && { opacity: 0.96 }]}>
+    <View style={[styles.card, !item.read && styles.unread]}>
       <View style={styles.top}>
-        <View style={[styles.icon, { backgroundColor: claimed ? rally.tertiaryFixed : look.tint }]}>
-          <MaterialIcons name={claimed ? 'check-circle' : look.icon} size={24} color={claimed ? rally.onTertiaryFixed : look.color} />
-        </View>
-        <View style={styles.text}>
-          {(('tag' in look && look.tag) || canClaim) && (
-            <View style={styles.tagRow}>
-              {claimed ? (
-                <Text style={[styles.tag, { backgroundColor: rally.tertiaryFixed, color: rally.onTertiaryFixed }]}>Spot Claimed</Text>
-              ) : (
-                'tag' in look && look.tag && !offerOver && (
-                  <Text style={[styles.tag, { backgroundColor: look.tint, color: look.color }]}>{look.tag}</Text>
-                )
-              )}
-              {canClaim && item.offerExpiresAt && (
-                <View style={styles.timer}>
-                  <MaterialIcons name="timer" size={13} color={rally.secondary} />
-                  <Text style={styles.timerText}>{timeLeft(item.offerExpiresAt, now)} to claim</Text>
-                </View>
-              )}
-            </View>
-          )}
-          <Text style={styles.title}>{item.title}</Text>
-          {body && <Text style={styles.body}>{body}</Text>}
-        </View>
-        <View style={styles.side}>
-          <Text style={styles.muted}>{timeAgo(item.createdAt, now)}</Text>
-          {!item.read && <View style={styles.dot} />}
-          {!canClaim && (
-            <IconButton icon="close" label={`Dismiss ${item.title}`} onPress={onDismiss} size={16} color={rally.onSurfaceVariant} style={styles.dismiss} />
-          )}
-        </View>
+        <Pressable
+          onPress={onOpen}
+          accessibilityRole="button"
+          accessibilityLabel={`${item.read ? '' : 'Unread. '}${item.title}. ${body ?? ''}`}
+          style={({ pressed }) => [styles.main, pressed && { opacity: 0.7 }]}>
+          <View style={[styles.icon, { backgroundColor: claimed ? rally.tertiaryFixed : look.tint }]}>
+            <MaterialIcons name={claimed ? 'check-circle' : look.icon} size={24} color={claimed ? rally.onTertiaryFixed : look.color} />
+          </View>
+          <View style={styles.text}>
+            {(('tag' in look && look.tag) || canClaim) && (
+              <View style={styles.tagRow}>
+                {claimed ? (
+                  <Text style={[styles.tag, { backgroundColor: rally.tertiaryFixed, color: rally.onTertiaryFixed }]}>Spot Claimed</Text>
+                ) : (
+                  'tag' in look && look.tag && !offerOver && (
+                    <Text style={[styles.tag, { backgroundColor: look.tint, color: look.color }]}>{look.tag}</Text>
+                  )
+                )}
+                {canClaim && item.offerExpiresAt && (
+                  <View style={styles.timer}>
+                    <MaterialIcons name="timer" size={13} color={rally.secondary} />
+                    <Text style={styles.timerText}>{timeLeft(item.offerExpiresAt, now)} to claim</Text>
+                  </View>
+                )}
+              </View>
+            )}
+            <Text style={styles.title}>{item.title}</Text>
+            {body && <Text style={styles.body}>{body}</Text>}
+          </View>
+          <View style={styles.side}>
+            <Text style={styles.muted}>{timeAgo(item.createdAt, now)}</Text>
+            {!item.read && <View style={styles.dot} />}
+          </View>
+        </Pressable>
+        {!canClaim && (
+          <IconButton icon="close" label={`Dismiss ${item.title}`} onPress={onDismiss} size={16} color={rally.onSurfaceVariant} style={styles.dismiss} />
+        )}
       </View>
 
       {canClaim && (
@@ -92,14 +96,15 @@ export function NotificationCard({
           </Pressable>
         </View>
       )}
-    </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: { padding: 12, gap: 10, borderRadius: 12, backgroundColor: rally.surfaceContainerLowest, ...shadow.sm },
   unread: { backgroundColor: rally.burntOrangeTint },
-  top: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  top: { flexDirection: 'row', alignItems: 'flex-start', gap: 4 },
+  main: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   icon: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   text: { flex: 1, minWidth: 0, gap: 2 },
   tagRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 2 },
