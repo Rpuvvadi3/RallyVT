@@ -76,7 +76,7 @@ export function PreferencesSheet({ visible, onClose }: { visible: boolean; onClo
         <View style={styles.note}>
           <MaterialIcons name="info-outline" size={16} color={rally.onSurfaceVariant} />
           <Text style={[styles.detail, { flex: 1 }]}>
-            Waitlist spots and cancelled rallies always notify you, since a reserved spot only lasts 15 minutes.
+            You will always get notified for open waitlist spots (an open spot only lasts 15 minutes) and cancelled rallies.
           </Text>
         </View>
       </View>
