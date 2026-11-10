@@ -7,6 +7,7 @@ const { requireAuth } = require('../auth/tokens');
 const { notifyParticipants } = require('../notifications/notify');
 const { validateEvent, startIsPast } = require('./validate');
 const { inLine, countHeld, settleWaitlist, useOffer, removeOfferCard } = require('./waitlist');
+const { classYearLabel, PERSON_COLUMNS, toPerson, friendIdsSql } = require('../people');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -34,7 +35,16 @@ const EVENT_SELECT = `
          (SELECT count(*) FROM event_waitlist w JOIN event_waitlist me ON me.event_id = w.event_id AND me.user_id = $1
           WHERE w.event_id = e.id AND w.seq <= me.seq AND ${inLine('w')} AND ${inLine('me')})::int AS waitlist_position,
          (SELECT w.offer_expires_at FROM event_waitlist w
-          WHERE w.event_id = e.id AND w.user_id = $1 AND w.offer_expires_at > now()) AS waitlist_offer_expires_at
+          WHERE w.event_id = e.id AND w.user_id = $1 AND w.offer_expires_at > now()) AS waitlist_offer_expires_at,
+         -- The current user's friends who are going, as a JSON list of people
+         (SELECT json_agg(fg) FROM (
+            SELECT ${PERSON_COLUMNS}
+            FROM event_rsvps r
+            JOIN users u ON u.id = r.user_id
+            LEFT JOIN profiles p ON p.user_id = u.id
+            WHERE r.event_id = e.id AND u.id IN (${friendIdsSql('$1')})
+            ORDER BY r.created_at
+          ) fg) AS friends_going
   FROM events e
   JOIN users hu ON hu.id = e.host_id
   LEFT JOIN profiles hp ON hp.user_id = e.host_id`;
@@ -46,11 +56,6 @@ const CAN_SEE = `(e.visibility = 'public' OR e.host_id = $1
 
 // When an event is over: ends_at, or two hours after it starts if there's no end time (same rule as the app)
 const END_TIME = `COALESCE(e.ends_at, e.starts_at + interval '2 hours')`;
-
-function classYearLabel(classYear) {
-  if (!classYear) return null;
-  return classYear === 'grad' ? 'Grad' : `Class of ${classYear}`;
-}
 
 // Database row -> the RallyEvent shape the app uses (mobile/src/lib/events/types.ts)
 function toEvent(row, userId) {
@@ -91,7 +96,7 @@ function toEvent(row, userId) {
     // Only the host sees how many people saved or were invited
     savedCount: isHost ? row.saved_count : 0,
     invitedCount: isHost ? row.invited_count : 0,
-    friendsGoing: [], // TODO: fill in once the app has friends
+    friendsGoing: (row.friends_going || []).map(toPerson),
     isGoing: row.is_going,
     isSaved: row.is_saved,
     isInvited: row.is_invited,
@@ -154,10 +159,7 @@ router.get('/:id/attendees', async (req, res) => {
     const visible = await db.query(`SELECT 1 FROM events e WHERE e.id = $2 AND ${CAN_SEE}`, [req.userId, req.params.id]);
     if (visible.rowCount === 0) return res.status(404).json({ error: 'Event not found.' });
     const { rows } = await db.query(
-      `SELECT u.id,
-              COALESCE(p.full_name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), split_part(u.email, '@', 1)) AS full_name,
-              COALESCE(NULLIF(p.photo_url, ''), u.photo_url) AS photo_url,
-              p.year, u.class_year, p.major
+      `SELECT ${PERSON_COLUMNS}
        FROM event_rsvps r
        JOIN users u ON u.id = r.user_id
        LEFT JOIN profiles p ON p.user_id = u.id
@@ -166,13 +168,7 @@ router.get('/:id/attendees', async (req, res) => {
       [req.params.id, req.userId]
     );
     res.json({
-      attendees: rows.map((row) => ({
-        id: row.id,
-        fullName: row.id === req.userId ? 'You' : row.full_name,
-        photoUrl: row.photo_url,
-        year: row.year || classYearLabel(row.class_year),
-        major: row.major,
-      })),
+      attendees: rows.map((row) => ({ ...toPerson(row), fullName: row.id === req.userId ? 'You' : row.full_name })),
     });
   } catch (err) {
     sendError(res, err, 'GET /events/:id/attendees');

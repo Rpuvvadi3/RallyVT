@@ -91,7 +91,7 @@ async function tick() {
       console.error('Notification scheduler failed:', err.message);
     } else if (!warnedNotMigrated) {
       warnedNotMigrated = true;
-      console.warn('Notifications are not set up on this database yet: run db/migrations/006_notifications_waitlist.sql');
+      console.warn('Notifications are not set up on this database yet: run db/migrations/007_notifications_waitlist.sql');
     }
   } finally {
     running = false;

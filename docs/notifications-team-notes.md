@@ -1,7 +1,7 @@
 # Notifications and waitlists: notes for the team
 
 ## Setup
-Run `db/migrations/006_notifications_waitlist.sql` once on each database (`npm run db:run -- db/migrations/006_notifications_waitlist.sql`
+Run `db/migrations/007_notifications_waitlist.sql` once on each database (`npm run db:run -- db/migrations/007_notifications_waitlist.sql`
 from `server/`). It adds three tables, plus two columns on `events` (`waitlist_enabled`, default on, and `reminders`,
 default `'1h'`), so existing events keep behaving as they do now. It's safe to run twice. **The events API needs these**,
 so this code won't work on a database that hasn't been migrated: `GET /events` answers 503 until it has.
