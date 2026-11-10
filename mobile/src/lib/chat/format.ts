@@ -45,6 +45,17 @@ export function startsGroup(message: ChatMessage, older: ChatMessage | undefined
   return new Date(message.createdAt).getTime() - new Date(older.createdAt).getTime() > GROUP_GAP;
 }
 
+// Combines two message lists newest first, without duplicates. Incoming copies win over current ones with the same id.
+export function mergeNewestFirst<T extends { id: string; createdAt: string }>(current: T[], incoming: T[]) {
+  const byId = new Map<string, T>();
+  for (const m of current) byId.set(m.id, m);
+  for (const m of incoming) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => {
+    const t = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    return t !== 0 ? t : b.id.localeCompare(a.id);
+  });
+}
+
 // One-line preview for the Messages list
 export function previewText(message: ChatMessage, myId: string | null) {
   if (message.deleted) return 'Message deleted';

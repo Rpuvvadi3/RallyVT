@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, rally, type } from '@/constants/event-theme';
 import { useChats } from '@/lib/chat/chats-store';
+import { useDms } from '@/lib/dms/dms-store';
 import { useEvents } from '@/lib/events/events-store';
 import { useHostActions } from '@/lib/events/host-actions';
 import { isPast, type IconName } from '@/lib/events/format';
@@ -13,12 +14,12 @@ type Tab = 'events' | 'map' | 'mine' | 'messages';
 
 const INACTIVE = '#8a8486';
 
-// Bottom tab bar from the wireframes. The Messages badge counts unread event chat messages.
+// Bottom tab bar from the wireframes. The Messages badge counts unread direct and event chat messages.
 // TODO: replace with the app-wide tab navigator once the home page ties everything together
 export function BottomNav({ active }: { active: Tab }) {
   const insets = useSafeAreaInsets();
   const { events } = useEvents();
-  const { unreadTotal } = useChats();
+  const unreadTotal = useChats().unreadTotal + useDms().unreadTotal;
   const { openCreate } = useHostActions();
   // RSVPs plus invitations waiting for an answer
   const upcomingCount = events.filter(

@@ -4,6 +4,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
+import { Avatar } from '@/components/events/avatar';
 import { BottomNav } from '@/components/events/bottom-nav';
 import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
@@ -11,12 +12,29 @@ import { resolveImageUrl } from '@/lib/api';
 import { useChats } from '@/lib/chat/chats-store';
 import { listTime, previewText } from '@/lib/chat/format';
 import type { ChatSummary } from '@/lib/chat/types';
+import { openDm } from '@/lib/dms/api';
+import { useDms } from '@/lib/dms/dms-store';
+import type { DmSummary } from '@/lib/dms/types';
 import { CATEGORY_META } from '@/lib/events/format';
 
-// Messages tab: one chat per rally you're going to or hosting. Newest activity first; ended ones are read-only.
+// One row in the list: a direct message conversation or a rally's group chat
+type Row =
+  | { kind: 'dm'; key: string; at: number; dm: DmSummary }
+  | { kind: 'event'; key: string; at: number; chat: ChatSummary };
+
+// Messages tab: direct messages with friends and one group chat per rally you're going to or hosting,
+// mixed together with the newest activity first. Ended rallies' chats are read-only.
 export default function MessagesScreen() {
-  const { chats, status, error, myId, refresh } = useChats();
+  const chats = useChats();
+  const dms = useDms();
+  const myId = chats.myId ?? dms.myId;
   const [refreshing, setRefreshing] = useState(false);
+  const refreshChats = chats.refresh;
+  const refreshDms = dms.refresh;
+  const refresh = useCallback(
+    () => Promise.all([refreshChats(), refreshDms()]).then(() => {}),
+    [refreshChats, refreshDms],
+  );
 
   // Catch up whenever the tab comes back into view (e.g. after RSVPing to something new)
   useFocusEffect(
@@ -24,6 +42,28 @@ export default function MessagesScreen() {
       refresh();
     }, [refresh]),
   );
+
+  // Show whatever loaded; it's only an error when both lists failed
+  const status =
+    chats.status === 'loading' || dms.status === 'loading'
+      ? 'loading'
+      : chats.status === 'error' && dms.status === 'error'
+        ? 'error'
+        : 'ready';
+  const error = chats.error ?? dms.error;
+  const rows: Row[] = [
+    ...dms.conversations.map(
+      (dm): Row => ({ kind: 'dm', key: `dm:${dm.person.id}`, at: Date.parse(dm.lastMessage.createdAt), dm }),
+    ),
+    ...chats.chats.map(
+      (chat): Row => ({
+        kind: 'event',
+        key: `event:${chat.eventId}`,
+        at: Date.parse(chat.lastMessage?.createdAt ?? chat.startsAt),
+        chat,
+      }),
+    ),
+  ].sort((a, b) => b.at - a.at);
 
   const pullToRefresh = async () => {
     setRefreshing(true);
@@ -48,19 +88,34 @@ export default function MessagesScreen() {
         </View>
       ) : (
         <FlatList
-          data={chats}
-          keyExtractor={(c) => c.eventId}
-          renderItem={({ item }) => <ChatRow chat={item} myId={myId} />}
+          data={rows}
+          keyExtractor={(r) => r.key}
+          renderItem={({ item }) =>
+            item.kind === 'dm' ? <DmRow dm={item.dm} myId={myId} /> : <ChatRow chat={item.chat} myId={myId} />
+          }
           ItemSeparatorComponent={() => <View style={styles.separator} />}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pullToRefresh} tintColor={rally.primaryContainer} />}
-          contentContainerStyle={chats.length === 0 ? styles.flexGrow : { paddingVertical: 8 }}
+          contentContainerStyle={rows.length === 0 ? styles.flexGrow : { paddingBottom: 8 }}
+          ListHeaderComponent={
+            <View style={styles.listHeader}>
+              <Pressable
+                style={({ pressed }) => [styles.newButton, pressed && { opacity: 0.85 }]}
+                onPress={() => router.push('/events/new-message')}
+                accessibilityRole="button">
+                <MaterialIcons name="edit" size={16} color={rally.white} />
+                <Text style={styles.newButtonText}>New message</Text>
+              </Pressable>
+            </View>
+          }
           ListEmptyComponent={
             <View style={styles.center}>
               <View style={styles.emptyIcon}>
                 <MaterialIcons name="forum" size={30} color={rally.primary} />
               </View>
               <Text style={styles.emptyTitle}>No chats yet</Text>
-              <Text style={styles.emptyText}>RSVP to a rally or host one, and its group chat shows up here.</Text>
+              <Text style={styles.emptyText}>
+                Message a friend, or RSVP to a rally or host one, and its group chat shows up here.
+              </Text>
               <Pressable style={styles.retry} onPress={() => router.replace('/events')} accessibilityRole="button">
                 <Text style={styles.retryText}>Browse rallies</Text>
               </Pressable>
@@ -70,6 +125,43 @@ export default function MessagesScreen() {
       )}
       <BottomNav active="messages" />
     </View>
+  );
+}
+
+function DmRow({ dm, myId }: { dm: DmSummary; myId: string | null }) {
+  const unread = dm.unreadCount > 0;
+  const last = dm.lastMessage;
+  const preview = last.deleted ? 'Message deleted' : `${last.senderId === myId ? 'You: ' : ''}${last.body ?? ''}`;
+
+  return (
+    <Pressable
+      style={({ pressed }) => [styles.row, pressed && { backgroundColor: rally.surfaceContainerLow }]}
+      onPress={() => openDm(dm.person.id)}
+      accessibilityRole="button"
+      accessibilityLabel={`Message with ${dm.person.fullName}${unread ? `, ${dm.unreadCount} unread` : ''}`}>
+      <Avatar name={dm.person.fullName} photoUrl={dm.person.photoUrl} size={48} />
+      <View style={styles.rowText}>
+        <View style={styles.rowTop}>
+          <Text style={[styles.title, unread && styles.titleUnread]} numberOfLines={1}>
+            {dm.person.fullName}
+          </Text>
+          <Text style={[styles.time, unread && { color: rally.primary }]}>{listTime(last.createdAt)}</Text>
+        </View>
+        <View style={styles.rowTop}>
+          <Text style={[styles.preview, unread && styles.previewUnread]} numberOfLines={1}>
+            {preview}
+          </Text>
+          {unread && (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{dm.unreadCount > 99 ? '99+' : dm.unreadCount}</Text>
+            </View>
+          )}
+        </View>
+        <Text style={styles.meta} numberOfLines={1}>
+          {dm.canPost ? 'Direct message' : 'Direct message • Read-only'}
+        </Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -132,6 +224,17 @@ function ChatRow({ chat, myId }: { chat: ChatSummary; myId: string | null }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: rally.surface },
   flexGrow: { flexGrow: 1 },
+  listHeader: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: GUTTER, paddingVertical: 10 },
+  newButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: rally.primaryContainer,
+  },
+  newButtonText: { ...type.labelMd, color: rally.white },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32 },
   emptyIcon: {
     width: 64,

@@ -7,6 +7,7 @@ import { Dialog } from '@/components/events/dialog';
 import { TopBar } from '@/components/events/top-bar';
 import { PillButton } from '@/components/friends/person-row';
 import { GUTTER, rally, shadow, type } from '@/constants/event-theme';
+import { openDm } from '@/lib/dms/api';
 import { useEvents } from '@/lib/events/events-store';
 import {
   acceptRequest,
@@ -113,7 +114,7 @@ export default function PersonScreen() {
             )}
             {status === 'friends' && (
               <>
-                <PillButton big icon="people" label="Friends" />
+                <PillButton big icon="chat-bubble-outline" label="Message" filled onPress={() => openDm(id)} />
                 <PillButton big icon="person-remove" label="Unfriend" onPress={() => setConfirmUnfriend(true)} />
               </>
             )}

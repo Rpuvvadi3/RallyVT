@@ -7,21 +7,11 @@ import { getSessionUser } from '@/lib/auth/session';
 
 import { deleteMessage, fetchMessages, markChatRead, postMessage } from './api';
 import { useChats } from './chats-store';
+import { mergeNewestFirst as merge } from './format';
 import { getChatSocket } from './socket';
 import type { ChatInfo, ChatMessage, ChatSender } from './types';
 
 const POLL_MS = 15_000; // only while the live connection is down
-
-// Newest first, no duplicates. Server copies win over local ones with the same id.
-function merge(current: ChatMessage[], incoming: ChatMessage[]) {
-  const byId = new Map<string, ChatMessage>();
-  for (const m of current) byId.set(m.id, m);
-  for (const m of incoming) byId.set(m.id, m);
-  return [...byId.values()].sort((a, b) => {
-    const t = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    return t !== 0 ? t : b.id.localeCompare(a.id);
-  });
-}
 
 function errorText(err: unknown, fallback: string) {
   return err instanceof ApiError ? err.message : fallback;

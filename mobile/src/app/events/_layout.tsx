@@ -10,10 +10,11 @@ import { ActivityIndicator, View } from 'react-native';
 
 import { rally } from '@/constants/event-theme';
 import { ChatsProvider } from '@/lib/chat/chats-store';
+import { DmsProvider } from '@/lib/dms/dms-store';
 import { EventsProvider } from '@/lib/events/events-store';
 
 // Events section: browse (index), map, my events (mine), messages, event details ([id]), event chat (chat/[id]),
-// person profiles, and notifications
+// direct messages (dm/[id], new-message), person profiles, and notifications
 export default function EventsLayout() {
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,
@@ -33,6 +34,7 @@ export default function EventsLayout() {
   return (
     <EventsProvider>
       <ChatsProvider>
+      <DmsProvider>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: rally.surface } }}>
         {/* The tab screens swap without a slide; details and chats slide in */}
         <Stack.Screen name="index" options={{ animation: 'none' }} />
@@ -41,7 +43,10 @@ export default function EventsLayout() {
         <Stack.Screen name="messages" options={{ animation: 'none' }} />
         <Stack.Screen name="[id]" />
         <Stack.Screen name="chat/[id]" />
+        <Stack.Screen name="dm/[id]" />
+        <Stack.Screen name="new-message" />
       </Stack>
+      </DmsProvider>
       </ChatsProvider>
     </EventsProvider>
   );

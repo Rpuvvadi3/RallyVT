@@ -11,6 +11,7 @@ const placesRoutes = require('./places/routes');
 const eventDraftRoutes = require('./events/draft-routes');
 const groupRoutes = require('./groups/routes');
 const chatRoutes = require('./chat/routes');
+const dmRoutes = require('./dms/routes');
 
 const app = express();
 
@@ -29,5 +30,6 @@ app.use('/groups', groupRoutes); // groups & intramural teams (needs 005_groups.
 app.use('/places', placesRoutes); // Google Places search for the Create Event location (needs GOOGLE_PLACES_API_KEY)
 app.use('/events', chatRoutes.eventChat); // event chat messages
 app.use('/chats', chatRoutes.chats); // the Messages tab's list of chats
+app.use('/dms', dmRoutes); // direct messages between friends (needs 008_direct_messages.sql)
 
 module.exports = app;

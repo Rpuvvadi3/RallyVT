@@ -75,6 +75,16 @@ Events come back in the app's `RallyEvent` shape (`mobile/src/lib/events/types.t
   Rooms live in memory, so this assumes one server instance. If the live connection is down, the chat screen polls.
 - Hosts don't get notified when someone joins or cancels.
 
+## Direct messages
+- Run `npm run db:run -- db/migrations/008_direct_messages.sql` once (adds `dm_threads`, `dm_messages`, `dm_reads`).
+- One-to-one chats between friends (`server/src/dms/routes.js`, app: `app/events/dm/[id].tsx` where `id` is the friend's
+  user id, picker: `app/events/new-message.tsx`). They're mixed into the Messages tab with the rally chats, newest first.
+- **Who can message:** accepted friends only. The thread row is created on the first message. Start one from a friend's
+  profile (Message), the Friends list on your profile, or New message on the Messages tab.
+- **Unfriending:** both people keep the history, but the conversation becomes read-only.
+- **Deleting:** you can delete your own messages; they show "Message deleted" for both people.
+- **Live updates:** the same socket as event chat, with `dm:message` / `dm:deleted` sent to both people.
+
 ## Not built yet
 - Friends ("Marcus and Sarah are going"): needs a friends table; the API sends `friendsGoing: []` for now.
 - Log out button (`clearSession()` exists in `lib/auth/session.ts`).

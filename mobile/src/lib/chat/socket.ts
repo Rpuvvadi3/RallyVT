@@ -5,11 +5,16 @@ import { io, type Socket } from 'socket.io-client';
 import { API_URL } from '@/constants/colors';
 import { getSessionToken } from '@/lib/auth/session';
 
+import type { DirectMessage } from '@/lib/dms/types';
+
 import type { ChatMessage } from './types';
 
+// Event chat updates, plus direct messages (sent to both people in the conversation)
 export type ChatServerEvents = {
   'chat:message': (message: ChatMessage) => void;
   'chat:deleted': (payload: { eventId: string; messageId: string }) => void;
+  'dm:message': (message: DirectMessage) => void;
+  'dm:deleted': (payload: { messageId: string; senderId: string; recipientId: string }) => void;
 };
 
 let socket: Socket<ChatServerEvents> | null = null;
