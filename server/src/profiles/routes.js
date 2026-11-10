@@ -4,6 +4,7 @@ const path = require('path');
 const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { photoExtension } = require('../uploads');
+const { standingFromClassYear } = require('../people');
 
 const router = express.Router();
 
@@ -16,16 +17,6 @@ const storage = multer.diskStorage({
   },
 });
 const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024 } }); // 5 MB max
-
-// Class year from sign up ('2027'...'grad') -> standing for the current school year
-// (the school year ends in May: in Oct 2026 the class of 2027 are seniors)
-function standingFromClassYear(classYear) {
-  if (!classYear) return null;
-  if (classYear === 'grad') return 'Graduate';
-  const now = new Date();
-  const springYear = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
-  return ['Senior', 'Junior', 'Sophomore', 'Freshman'][Number(classYear) - springYear] || null;
-}
 
 // GET /profiles/me: the signed-in user's profile for the Edit Profile page. If they haven't saved one yet,
 // it's filled in from what they entered at sign up (name, photo, class year).

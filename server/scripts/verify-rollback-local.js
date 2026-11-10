@@ -42,8 +42,8 @@ function runSqlTool(file, dbUrl = url, extraArgs = [], extraEnv = {}) {
   await c.connect();
   if ((await c.query(`SELECT to_regclass('public.users') AS t`)).rows[0].t) throw new Error('This database already has tables. Use a fresh, empty container.');
 
-  // ---- 1. Existing schema (001-003) + synthetic data: the baseline
-  for (const f of ['001_users_profiles.sql', '002_events.sql', '003_auth.sql']) await c.query(read(MIG(f)));
+  // ---- 1. Existing schema (001-003, 006) + synthetic data: the baseline
+  for (const f of ['001_users_profiles.sql', '002_events.sql', '003_auth.sql', '006_friends.sql']) await c.query(read(MIG(f)));
   const seeded = await seedSynthetic(c);
   const s0 = await snapshot(c);
   const c0 = await catalog(c);
@@ -122,7 +122,7 @@ function runSqlTool(file, dbUrl = url, extraArgs = [], extraEnv = {}) {
   const lookUrl = url.replace(/\/[^/?]+(\?|$)/, '/neondb_lookalike$1');
   const look = new Client({ connectionString: lookUrl });
   await look.connect();
-  for (const f of ['001_users_profiles.sql', '002_events.sql', '003_auth.sql', '004_event_drafts.sql', '005_groups.sql']) await look.query(read(MIG(f)));
+  for (const f of ['001_users_profiles.sql', '002_events.sql', '003_auth.sql', '006_friends.sql', '004_event_drafts.sql', '005_groups.sql']) await look.query(read(MIG(f)));
   for (const down of [DOWN_005, DOWN_004]) {
     const r = runSqlTool(down, lookUrl); // local host, but the database name does not look like a test database
     check(`SQL-level check refuses ${path.basename(down)} on a database named neondb_lookalike`, r.code === 1 && /does not look like a local test database/.test(r.out));

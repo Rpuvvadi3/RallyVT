@@ -11,7 +11,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { rally } from '@/constants/event-theme';
 import { EventsProvider } from '@/lib/events/events-store';
 
-// Events section: browse (index), map, my events (mine), and event details ([id])
+// Events section: browse (index), map, my events (mine), event details ([id]), person profiles, and notifications
 export default function EventsLayout() {
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,

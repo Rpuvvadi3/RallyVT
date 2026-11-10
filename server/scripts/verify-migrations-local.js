@@ -32,8 +32,8 @@ const check = (name, ok, extra = '') => {
   const { rows: has } = await c.query(`SELECT to_regclass('public.users') AS t`);
   if (has[0].t) throw new Error('This database already has tables. Use a fresh, empty container.');
 
-  // 1-3: the migrations the shared DB already has
-  for (const f of ['001_users_profiles.sql', '002_events.sql', '003_auth.sql']) {
+  // 1-3 and 006: the migrations the shared DB already has (006 friends is independent of 004/005)
+  for (const f of ['001_users_profiles.sql', '002_events.sql', '003_auth.sql', '006_friends.sql']) {
     await c.query(sql(f));
     check(`applied ${f}`, true);
   }

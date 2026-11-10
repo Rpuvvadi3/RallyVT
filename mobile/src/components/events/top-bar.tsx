@@ -1,10 +1,11 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
-import { useOptionalEvents } from '@/lib/events/events-store';
+import { getNotifications } from '@/lib/friends/api';
 
 import { IconButton } from './icon-button';
 
@@ -17,8 +18,22 @@ type TopBarProps = {
 // App header from the wireframes: wordmark, page title, notifications, profile
 export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
   const insets = useSafeAreaInsets();
-  // Also used outside the events screens (Create Event), where there's no events store to show a toast
-  const showToast = useOptionalEvents()?.showToast;
+  const [unread, setUnread] = useState(0);
+
+  // Load the bell's unread count each time this page comes into view (no polling)
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      getNotifications()
+        .then((n) => {
+          if (active) setUnread(n.unreadCount);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }, [])
+  );
 
   return (
     <View style={[styles.bar, { paddingTop: insets.top }]}>
@@ -43,13 +58,16 @@ export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
           </View>
         </View>
         <View style={styles.right}>
-          {/* TODO: hook up notifications once that page is merged in */}
           <IconButton
             icon="notifications-none"
-            label="Notifications"
-            onPress={() => showToast?.('Notifications are coming soon')}
+            label={unread > 0 ? `Notifications, ${unread} new` : 'Notifications'}
+            onPress={() => router.push('/events/notifications')}
             style={styles.iconBtn}>
-            <View style={styles.badgeDot} />
+            {unread > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
+              </View>
+            )}
           </IconButton>
           <IconButton
             icon="person"
@@ -87,16 +105,20 @@ const styles = StyleSheet.create({
   location: { ...type.labelSm, color: rally.onSurfaceVariant },
   title: { ...type.titleMd, color: rally.onSurface },
   iconBtn: { width: 40, height: 40 },
-  badgeDot: {
+  badge: {
     position: 'absolute',
-    top: 9,
-    right: 10,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    top: 4,
+    right: 4,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 3,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: rally.secondary,
     borderWidth: 1.5,
     borderColor: rally.surface,
   },
+  badgeText: { fontFamily: fonts.bold, fontSize: 9, lineHeight: 11, color: rally.white },
   profile: { width: 32, height: 32, borderRadius: 16, backgroundColor: rally.primary, marginLeft: 4 },
 });
