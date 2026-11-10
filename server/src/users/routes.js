@@ -39,7 +39,8 @@ router.get('/:id', async (req, res) => {
   const otherId = req.params.id;
   try {
     const { rows } = await db.query(
-      `SELECT ${PERSON_COLUMNS}, p.pronouns, p.bio, p.interests
+      `SELECT ${PERSON_COLUMNS}, p.pronouns, p.bio, p.interests,
+              (SELECT count(*) FROM events x WHERE x.host_id = u.id AND x.status = 'active')::int AS hosted_count
        FROM users u LEFT JOIN profiles p ON p.user_id = u.id
        WHERE u.id = $1`,
       [otherId]
@@ -59,6 +60,7 @@ router.get('/:id', async (req, res) => {
         major: row.major || '',
         bio: row.bio || '',
         interests: row.interests || [],
+        hostedCount: row.hosted_count, // active events they host (same count as the event page's host card)
       },
       friendStatus: isMe ? 'self' : await loadFriendStatus(req.userId, otherId),
       mutuals: isMe ? { names: [], count: 0 } : await loadMutuals(req.userId, otherId),
