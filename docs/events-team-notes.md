@@ -62,7 +62,7 @@ Events come back in the app's `RallyEvent` shape (`mobile/src/lib/events/types.t
 - Cancelling after the host's cancel deadline: not decided yet. For now it's allowed with a warning.
 
 ## Event chat / Messages
-- Run `npm run db:run -- db/migrations/004_event_chat.sql` once (adds `event_messages` and `event_chat_reads`).
+- Run `npm run db:run -- db/migrations/007_event_chat.sql` once (adds `event_messages` and `event_chat_reads`).
 - Every event has one group chat (`server/src/chat/`, app: `app/events/chat/[id].tsx`, Messages tab: `app/events/messages.tsx`).
 - **Who's in it:** the host + everyone with an RSVP. Cancelling an RSVP removes you. Invited-but-not-accepted can't see it.
   All rules are in `getChatAccess()` (`server/src/chat/access.js`).

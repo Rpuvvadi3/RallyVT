@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 
+import { openPerson, PersonRow } from '@/components/friends/person-row';
 import { GUTTER, rally, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { isPast } from '@/lib/events/format';
 import type { Person, RallyEvent } from '@/lib/events/types';
 
-import { Avatar } from './avatar';
 import { Sheet } from './sheet';
 
 // Popup list of everyone going to (or who went to) an event
@@ -40,16 +40,16 @@ export function AttendeesSheet({ event, visible, onClose }: { event: RallyEvent;
           keyExtractor={(p) => p.id}
           contentContainerStyle={styles.list}
           renderItem={({ item, index }) => (
-            <View style={styles.row}>
-              <Avatar name={item.fullName} photoUrl={item.photoUrl} size={40} colorIndex={index} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.name}>{item.fullName}</Text>
-                {(item.year || item.major) && (
-                  <Text style={styles.sub}>{[item.year, item.major].filter(Boolean).join(' • ')}</Text>
-                )}
-              </View>
+            // Tapping someone closes this popup and opens their profile
+            <PersonRow
+              person={item}
+              colorIndex={index}
+              onPress={() => {
+                onClose();
+                openPerson(item.id);
+              }}>
               {friendIds.has(item.id) && <Text style={styles.friendTag}>Friend</Text>}
-            </View>
+            </PersonRow>
           )}
           ItemSeparatorComponent={() => <View style={styles.separator} />}
         />
@@ -60,9 +60,6 @@ export function AttendeesSheet({ event, visible, onClose }: { event: RallyEvent;
 
 const styles = StyleSheet.create({
   list: { paddingHorizontal: GUTTER, paddingBottom: 16 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 },
-  name: { ...type.titleMd, color: rally.onSurface },
-  sub: { ...type.labelSm, color: rally.onSurfaceVariant },
   friendTag: {
     ...type.labelSm,
     color: rally.secondary,

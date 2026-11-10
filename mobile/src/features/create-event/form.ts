@@ -1,7 +1,7 @@
 // Form state, validation and the request payload for Event Creation.
 // The server (server/src/events/validate.js) re-checks everything here and is the source of truth.
 
-import { findLandmark, LANDMARKS } from './landmarks';
+import type { Landmark } from './landmarks';
 
 export const TITLE_MAX = 60;
 export const DESCRIPTION_MAX = 1000;
@@ -53,6 +53,62 @@ export const BRING_OPTIONS: BringOption[] = [
 export type DateChip = 'today' | 'tomorrow' | 'custom';
 export type Visibility = 'public' | 'invite_only';
 
+// ---- Where the event happens. Comes from Google Places search, a campus quick-pick, or the saved event (edit mode). ----
+export interface PlaceChoice {
+  name: string;
+  latitude: number;
+  longitude: number;
+  source: 'google' | 'campus' | 'saved';
+  placeId?: string;
+  address?: string | null;
+}
+
+export function placeFromLandmark(landmark: Landmark): PlaceChoice {
+  return { name: landmark.label, latitude: landmark.latitude, longitude: landmark.longitude, source: 'campus' };
+}
+
+// ---- Sign-up and cancellation deadlines, as presets measured back from the start time ----
+// RSVPs: null = open until the event ends. Cancellation: null = guests can cancel until it starts.
+export type RsvpOption = 'default' | 'start' | '1h' | '1d' | 'keep';
+export type CancelOption = 'default' | '1h' | '24h' | '48h' | 'keep';
+
+export const RSVP_OPTIONS: { key: Exclude<RsvpOption, 'keep'>; label: string; minutesBefore: number | null }[] = [
+  { key: 'default', label: 'When it ends', minutesBefore: null },
+  { key: 'start', label: 'When it starts', minutesBefore: 0 },
+  { key: '1h', label: '1 hour before', minutesBefore: 60 },
+  { key: '1d', label: '1 day before', minutesBefore: 1440 },
+];
+export const CANCEL_OPTIONS: { key: Exclude<CancelOption, 'keep'>; label: string; minutesBefore: number | null }[] = [
+  { key: 'default', label: 'Until it starts', minutesBefore: null },
+  { key: '1h', label: '1 hour before', minutesBefore: 60 },
+  { key: '24h', label: '24 hours before', minutesBefore: 1440 },
+  { key: '48h', label: '48 hours before', minutesBefore: 2880 },
+];
+
+// Which preset a saved deadline corresponds to (within a minute), or 'keep' when it matches none of them
+function matchPreset<K extends string>(
+  startIso: string,
+  deadlineIso: string | null,
+  options: { key: K; minutesBefore: number | null }[],
+): K | 'keep' {
+  if (!deadlineIso) return options[0].key;
+  const minutes = (new Date(startIso).getTime() - new Date(deadlineIso).getTime()) / 60000;
+  const hit = options.find((option) => option.minutesBefore !== null && Math.abs(option.minutesBefore - minutes) <= 1);
+  return hit ? hit.key : 'keep';
+}
+
+// The deadlines the form currently means, as dates (null = the default). "Happening Right Now" has none.
+export function computeDeadlines(form: FormState, startsAt: Date): { rsvpDeadline: Date | null; cancelDeadline: Date | null } {
+  if (form.liveNow) return { rsvpDeadline: null, cancelDeadline: null };
+  const before = (minutes: number) => new Date(startsAt.getTime() - minutes * 60000);
+  const rsvpPreset = RSVP_OPTIONS.find((option) => option.key === form.rsvpOption);
+  const cancelPreset = CANCEL_OPTIONS.find((option) => option.key === form.cancelOption);
+  return {
+    rsvpDeadline: form.rsvpOption === 'keep' ? (form.keptRsvpDeadline ? new Date(form.keptRsvpDeadline) : null) : rsvpPreset?.minutesBefore == null ? null : before(rsvpPreset.minutesBefore),
+    cancelDeadline: form.cancelOption === 'keep' ? (form.keptCancelDeadline ? new Date(form.keptCancelDeadline) : null) : cancelPreset?.minutesBefore == null ? null : before(cancelPreset.minutesBefore),
+  };
+}
+
 // The schedule fields that "Happening Right Now" overwrites (kept so switching it off restores them)
 export interface Schedule {
   dateChip: DateChip;
@@ -68,8 +124,8 @@ export interface FormState {
   date: Date; // local midnight of the event's start day
   startMin: number; // minutes after local midnight
   endMin: number;
-  landmarkId: string | null;
-  locationQuery: string;
+  place: PlaceChoice | null;
+  locationQuery: string; // what the host typed in the location search box
   locationDetails: string;
   unlimited: boolean;
   capacityText: string;
@@ -81,9 +137,13 @@ export interface FormState {
   liveNow: boolean; // "Happening Right Now": start = the moment of publishing
   savedSchedule: Schedule | null;
   extraTags: string[]; // tags this form has no control for (kept as-is when editing an existing event)
+  rsvpOption: RsvpOption;
+  cancelOption: CancelOption;
+  keptRsvpDeadline: string | null; // edit mode: the saved deadline when it matches no preset
+  keptCancelDeadline: string | null;
 }
 
-export type FormErrors = Partial<Record<'title' | 'category' | 'startsAt' | 'endsAt' | 'location' | 'locationDetails' | 'capacity' | 'invites' | 'description', string>>;
+export type FormErrors = Partial<Record<'title' | 'category' | 'startsAt' | 'endsAt' | 'location' | 'locationDetails' | 'capacity' | 'invites' | 'description' | 'rsvpDeadline' | 'cancelDeadline', string>>;
 
 // ---- Dates and times (all in the device's local timezone; see the plan's date/time limits) ----
 export function addDays(date: Date, days: number): Date {
@@ -150,7 +210,7 @@ export function initialForm(now: Date = new Date()): FormState {
     date,
     startMin,
     endMin: (startMin + 120) % MINUTES_PER_DAY,
-    landmarkId: null,
+    place: null,
     locationQuery: '',
     locationDetails: '',
     unlimited: false,
@@ -163,6 +223,10 @@ export function initialForm(now: Date = new Date()): FormState {
     liveNow: false,
     savedSchedule: null,
     extraTags: [],
+    rsvpOption: 'default',
+    cancelOption: 'default',
+    keptRsvpDeadline: null,
+    keptCancelDeadline: null,
   };
 }
 
@@ -180,20 +244,8 @@ export interface EditableEvent {
   longitude: number;
   capacity: number | null;
   visibility: Visibility;
-}
-
-// The landmark this event was saved at: same name, or failing that the closest one within ~150 m
-function landmarkFor(event: EditableEvent): string | null {
-  const byName = LANDMARKS.find((landmark) => landmark.label === event.locationName);
-  if (byName) return byName.id;
-  let best: { id: string; meters: number } | null = null;
-  for (const landmark of LANDMARKS) {
-    const dLat = (landmark.latitude - event.latitude) * 111_000;
-    const dLng = (landmark.longitude - event.longitude) * 111_000 * Math.cos((event.latitude * Math.PI) / 180);
-    const meters = Math.hypot(dLat, dLng);
-    if (!best || meters < best.meters) best = { id: landmark.id, meters };
-  }
-  return best && best.meters <= 150 ? best.id : null;
+  rsvpDeadline: string | null;
+  cancelDeadline: string | null;
 }
 
 export function formFromEvent(event: EditableEvent, now: Date = new Date()): FormState {
@@ -209,6 +261,8 @@ export function formFromEvent(event: EditableEvent, now: Date = new Date()): For
   const bring = BRING_OPTIONS.filter((option) => event.tags.includes(`bring-${option.key}`)).map((option) => option.key);
   bring.forEach((key) => used.add(`bring-${key}`));
   const today = startOfDay(now);
+  const rsvpOption = matchPreset(event.startsAt, event.rsvpDeadline, RSVP_OPTIONS);
+  const cancelOption = matchPreset(event.startsAt, event.cancelDeadline, CANCEL_OPTIONS);
   return {
     ...initialForm(now),
     title: event.title,
@@ -217,7 +271,7 @@ export function formFromEvent(event: EditableEvent, now: Date = new Date()): For
     date,
     startMin,
     endMin: end.getHours() * 60 + end.getMinutes(),
-    landmarkId: landmarkFor(event),
+    place: { name: event.locationName, latitude: event.latitude, longitude: event.longitude, source: 'saved' },
     locationDetails: event.locationDetails ?? '',
     unlimited: event.capacity == null,
     capacityText: event.capacity == null ? '24' : String(event.capacity),
@@ -225,6 +279,10 @@ export function formFromEvent(event: EditableEvent, now: Date = new Date()): For
     description: event.description ?? '',
     bring,
     extraTags: event.tags.filter((tag) => !used.has(tag)),
+    rsvpOption,
+    cancelOption,
+    keptRsvpDeadline: rsvpOption === 'keep' ? event.rsvpDeadline : null,
+    keptCancelDeadline: cancelOption === 'keep' ? event.cancelDeadline : null,
   };
 }
 
@@ -273,7 +331,7 @@ export function isBlank(form: FormState): boolean {
   return (
     form.title.trim() === '' &&
     form.categoryKey === null &&
-    form.landmarkId === null &&
+    form.place === null &&
     form.locationDetails.trim() === '' &&
     form.description.trim() === '' &&
     form.invites.length === 0 &&
@@ -335,7 +393,23 @@ export function validateForm(form: FormState, now: Date, options: { skipStartChe
   if (form.endMin === form.startMin) errors.endsAt = 'End time must be different from the start time.';
   else if (endsAt.getTime() - startsAt.getTime() > MAX_DURATION_MS) errors.endsAt = 'Events can last at most 24 hours.';
 
-  if (!findLandmark(form.landmarkId)) errors.location = 'Pick a location from the list.';
+  if (!form.place) errors.location = 'Pick a location.';
+  else if (form.place.name.trim() === '') errors.location = 'That place has no name. Pick another.';
+
+  // Deadlines: a preset must still be in the future for this start time, and any deadline must sit inside the event
+  if (!form.liveNow) {
+    const { rsvpDeadline, cancelDeadline } = computeDeadlines(form, startsAt);
+    if (form.rsvpOption !== 'default' && form.rsvpOption !== 'keep' && rsvpDeadline && rsvpDeadline.getTime() <= now.getTime()) {
+      errors.rsvpDeadline = 'That cutoff has already passed for this start time. Pick a later one.';
+    } else if (rsvpDeadline && rsvpDeadline.getTime() > endsAt.getTime()) {
+      errors.rsvpDeadline = 'RSVPs must close before the event ends.';
+    }
+    if (form.cancelOption !== 'default' && form.cancelOption !== 'keep' && cancelDeadline && cancelDeadline.getTime() <= now.getTime()) {
+      errors.cancelDeadline = 'That cutoff has already passed for this start time. Pick a later one.';
+    } else if (cancelDeadline && cancelDeadline.getTime() > startsAt.getTime()) {
+      errors.cancelDeadline = 'The saved cancellation deadline would be after the new start time. Pick a new one.';
+    }
+  }
   if (form.locationDetails.trim().length > DETAILS_MAX) errors.locationDetails = `Keep this under ${DETAILS_MAX} characters.`;
 
   if (parseCapacity(form) === undefined) errors.capacity = `Enter a whole number from 1 to ${CAPACITY_MAX}, or choose unlimited.`;
@@ -356,6 +430,8 @@ export interface EventPayload {
   tags: string[];
   startsAt: string;
   endsAt: string;
+  rsvpDeadline: string | null;
+  cancelDeadline: string | null;
   locationName: string;
   locationDetails: string | null;
   latitude: number;
@@ -368,11 +444,12 @@ export interface EventPayload {
 // Only call this after validateForm() returned no errors
 export function buildPayload(form: FormState, id: string): EventPayload {
   const category = CATEGORIES.find((option) => option.key === form.categoryKey);
-  const landmark = findLandmark(form.landmarkId);
+  const place = form.place;
   const capacity = parseCapacity(form);
-  if (!category || !landmark || capacity === undefined) throw new Error('buildPayload called with an invalid form');
+  if (!category || !place || capacity === undefined) throw new Error('buildPayload called with an invalid form');
 
   const { startsAt, endsAt } = resolveTimes(form.date, form.startMin, form.endMin);
+  const { rsvpDeadline, cancelDeadline } = computeDeadlines(form, startsAt);
   return {
     id,
     title: form.title.trim(),
@@ -387,10 +464,12 @@ export function buildPayload(form: FormState, id: string): EventPayload {
     ].slice(0, 10),
     startsAt: startsAt.toISOString(),
     endsAt: endsAt.toISOString(),
-    locationName: landmark.label,
+    rsvpDeadline: rsvpDeadline ? rsvpDeadline.toISOString() : null,
+    cancelDeadline: cancelDeadline ? cancelDeadline.toISOString() : null,
+    locationName: place.name.trim().slice(0, 100),
     locationDetails: form.locationDetails.trim() || null,
-    latitude: landmark.latitude,
-    longitude: landmark.longitude,
+    latitude: place.latitude,
+    longitude: place.longitude,
     capacity,
     visibility: form.visibility,
     invites: form.visibility === 'invite_only' ? form.invites : [],

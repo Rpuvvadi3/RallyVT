@@ -377,11 +377,6 @@ export function useEvents() {
   return value;
 }
 
-// Same as useEvents, but returns null outside the events screens (e.g. the shared header on Create Event)
-export function useOptionalEvents() {
-  return useContext(EventsContext);
-}
-
 export function useEvent(id: string | undefined) {
   const { events } = useEvents();
   return events.find((e) => e.id === id);

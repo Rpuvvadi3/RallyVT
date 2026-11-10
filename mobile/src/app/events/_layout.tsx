@@ -12,7 +12,8 @@ import { rally } from '@/constants/event-theme';
 import { ChatsProvider } from '@/lib/chat/chats-store';
 import { EventsProvider } from '@/lib/events/events-store';
 
-// Events section: browse (index), map, my events (mine), messages, event details ([id]), and event chat (chat/[id])
+// Events section: browse (index), map, my events (mine), messages, event details ([id]), event chat (chat/[id]),
+// person profiles, and notifications
 export default function EventsLayout() {
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,

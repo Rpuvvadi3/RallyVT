@@ -6,6 +6,7 @@ const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { notifyParticipants } = require('../notifications/notify');
 const { validateEvent, startIsPast } = require('./validate');
+const { classYearLabel, PERSON_COLUMNS, toPerson, friendIdsSql } = require('../people');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -27,7 +28,16 @@ const EVENT_SELECT = `
          (SELECT count(*) FROM event_invites i WHERE i.event_id = e.id)::int AS invited_count,
          EXISTS (SELECT 1 FROM event_rsvps r WHERE r.event_id = e.id AND r.user_id = $1) AS is_going,
          EXISTS (SELECT 1 FROM event_saves s WHERE s.event_id = e.id AND s.user_id = $1) AS is_saved,
-         EXISTS (SELECT 1 FROM event_invites i WHERE i.event_id = e.id AND i.user_id = $1) AS is_invited
+         EXISTS (SELECT 1 FROM event_invites i WHERE i.event_id = e.id AND i.user_id = $1) AS is_invited,
+         -- The current user's friends who are going, as a JSON list of people
+         (SELECT json_agg(fg) FROM (
+            SELECT ${PERSON_COLUMNS}
+            FROM event_rsvps r
+            JOIN users u ON u.id = r.user_id
+            LEFT JOIN profiles p ON p.user_id = u.id
+            WHERE r.event_id = e.id AND u.id IN (${friendIdsSql('$1')})
+            ORDER BY r.created_at
+          ) fg) AS friends_going
   FROM events e
   JOIN users hu ON hu.id = e.host_id
   LEFT JOIN profiles hp ON hp.user_id = e.host_id`;
@@ -39,11 +49,6 @@ const CAN_SEE = `(e.visibility = 'public' OR e.host_id = $1
 
 // When an event is over: ends_at, or two hours after it starts if there's no end time (same rule as the app)
 const END_TIME = `COALESCE(e.ends_at, e.starts_at + interval '2 hours')`;
-
-function classYearLabel(classYear) {
-  if (!classYear) return null;
-  return classYear === 'grad' ? 'Grad' : `Class of ${classYear}`;
-}
 
 // Database row -> the RallyEvent shape the app uses (mobile/src/lib/events/types.ts)
 function toEvent(row, userId) {
@@ -78,7 +83,7 @@ function toEvent(row, userId) {
     // Only the host sees how many people saved or were invited
     savedCount: isHost ? row.saved_count : 0,
     invitedCount: isHost ? row.invited_count : 0,
-    friendsGoing: [], // TODO: fill in once the app has friends
+    friendsGoing: (row.friends_going || []).map(toPerson),
     isGoing: row.is_going,
     isSaved: row.is_saved,
     isInvited: row.is_invited,
@@ -141,10 +146,7 @@ router.get('/:id/attendees', async (req, res) => {
     const visible = await db.query(`SELECT 1 FROM events e WHERE e.id = $2 AND ${CAN_SEE}`, [req.userId, req.params.id]);
     if (visible.rowCount === 0) return res.status(404).json({ error: 'Event not found.' });
     const { rows } = await db.query(
-      `SELECT u.id,
-              COALESCE(p.full_name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), split_part(u.email, '@', 1)) AS full_name,
-              COALESCE(NULLIF(p.photo_url, ''), u.photo_url) AS photo_url,
-              p.year, u.class_year, p.major
+      `SELECT ${PERSON_COLUMNS}
        FROM event_rsvps r
        JOIN users u ON u.id = r.user_id
        LEFT JOIN profiles p ON p.user_id = u.id
@@ -153,13 +155,7 @@ router.get('/:id/attendees', async (req, res) => {
       [req.params.id, req.userId]
     );
     res.json({
-      attendees: rows.map((row) => ({
-        id: row.id,
-        fullName: row.id === req.userId ? 'You' : row.full_name,
-        photoUrl: row.photo_url,
-        year: row.year || classYearLabel(row.class_year),
-        major: row.major,
-      })),
+      attendees: rows.map((row) => ({ ...toPerson(row), fullName: row.id === req.userId ? 'You' : row.full_name })),
     });
   } catch (err) {
     sendError(res, err, 'GET /events/:id/attendees');
@@ -269,6 +265,9 @@ function describeChanges(before, after) {
   if (!sameTime(before.starts_at, after.startsAt) || !sameTime(before.ends_at, after.endsAt)) changes.push('time');
   if (before.location_name !== after.locationName || (before.location_details || null) !== after.locationDetails) changes.push('location');
   if ((before.capacity ?? null) !== after.capacity) changes.push('capacity');
+  if (after.deadlinesProvided && (!sameTime(before.rsvp_deadline, after.rsvpDeadline) || !sameTime(before.cancel_deadline, after.cancelDeadline))) {
+    changes.push('deadlines');
+  }
   if ((before.description || null) !== after.description) changes.push('description');
   if (before.category !== after.category || [...before.tags].sort().join() !== [...after.tags].sort().join()) changes.push('details');
   return changes;
@@ -302,6 +301,10 @@ router.patch('/:id', (req, res) => {
       if (startMoved && startIsPast(value.startsAt)) {
         return { status: 400, error: 'Please fix the highlighted fields.', fields: { startsAt: 'The start time must be in the future.' } };
       }
+      // A client that doesn't send deadlines keeps the saved ones, so a moved start must not land before the saved cancel deadline
+      if (!value.deadlinesProvided && event.cancel_deadline && new Date(event.cancel_deadline).getTime() > value.startsAt.getTime()) {
+        return { status: 400, error: 'Please fix the highlighted fields.', fields: { cancelDeadline: 'The saved cancellation deadline would be after the new start time. Change the cancellation deadline too.' } };
+      }
       if (value.capacity != null) {
         const going = await client.query('SELECT count(*)::int AS n FROM event_rsvps WHERE event_id = $1', [event.id]);
         if (value.capacity < going.rows[0].n) {
@@ -315,11 +318,15 @@ router.patch('/:id', (req, res) => {
       if (changes.length === 0) return null;
       await client.query(
         `UPDATE events SET title = $2, description = $3, category = $4, tags = $5, starts_at = $6, ends_at = $7,
-                location_name = $8, location_details = $9, latitude = $10, longitude = $11, capacity = $12, updated_at = now()
+                location_name = $8, location_details = $9, latitude = $10, longitude = $11, capacity = $12,
+                rsvp_deadline = CASE WHEN $13::boolean THEN $14::timestamptz ELSE rsvp_deadline END,
+                cancel_deadline = CASE WHEN $13::boolean THEN $15::timestamptz ELSE cancel_deadline END,
+                updated_at = now()
          WHERE id = $1`,
         [
           event.id, value.title, value.description, value.category, value.tags, value.startsAt, value.endsAt,
           value.locationName, value.locationDetails, value.latitude, value.longitude, value.capacity,
+          value.deadlinesProvided, value.rsvpDeadline, value.cancelDeadline,
         ]
       );
       return null;
@@ -366,3 +373,5 @@ router.post('/:id/invite/decline', async (req, res) => {
 });
 
 module.exports = router;
+// Shared with groups/event-routes.js, so group events use exactly the same visibility rules and response shape as /events
+module.exports.eventSql = { EVENT_SELECT, CAN_SEE, END_TIME, toEvent };

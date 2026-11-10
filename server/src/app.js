@@ -5,6 +5,11 @@ const authRoutes = require('./auth/routes');
 const profileRoutes = require('./profiles/routes');
 const eventRoutes = require('./events/routes');
 const eventBrowseRoutes = require('./events/browse-routes');
+const userRoutes = require('./users/routes');
+const friendRoutes = require('./friends/routes');
+const placesRoutes = require('./places/routes');
+const eventDraftRoutes = require('./events/draft-routes');
+const groupRoutes = require('./groups/routes');
 const chatRoutes = require('./chat/routes');
 
 const app = express();
@@ -17,6 +22,11 @@ app.use('/auth', authRoutes);
 app.use('/profiles', profileRoutes);
 app.use('/events', eventRoutes); // POST /events (create)
 app.use('/events', eventBrowseRoutes); // reading, RSVPs, saves, invites
+app.use('/users', userRoutes); // people search and other people's profiles
+app.use('/friends', friendRoutes); // friend requests, friends list, friend notifications
+app.use('/event-draft', eventDraftRoutes); // saved Create Event draft (needs 004_event_drafts.sql)
+app.use('/groups', groupRoutes); // groups & intramural teams (needs 005_groups.sql)
+app.use('/places', placesRoutes); // Google Places search for the Create Event location (needs GOOGLE_PLACES_API_KEY)
 app.use('/events', chatRoutes.eventChat); // event chat messages
 app.use('/chats', chatRoutes.chats); // the Messages tab's list of chats
 
