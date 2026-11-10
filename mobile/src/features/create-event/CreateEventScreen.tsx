@@ -26,13 +26,15 @@ import { TopBar } from '@/components/events/top-bar';
 import { colors } from '@/constants/colors';
 import { ApiError, apiJson } from '@/lib/api';
 import { isPast } from '@/lib/events/format';
+import { canManageGroup, describeLinkError, getGroup, linkGroupEvent, setGroupFlash } from '@/lib/groups/api';
 import type { RallyEvent } from '@/lib/events/types';
 
 import { createEvent, updateEvent, type SavedEvent } from './api';
 import { DateCalendar } from './DateCalendar';
-import { clearDraft, loadDraft, saveDraft } from './draft';
+import { deleteDraft, fetchDraft, saveDraft } from './draft';
 import {
   BRING_OPTIONS,
+  CANCEL_OPTIONS,
   CAPACITY_MAX,
   CATEGORIES,
   DESCRIPTION_MAX,
@@ -55,6 +57,7 @@ import {
   normalizeInvite,
   parseCapacity,
   refreshLiveNow,
+  RSVP_OPTIONS,
   resolveTimes,
   startLiveNow,
   startOfDay,
@@ -136,17 +139,50 @@ export default function CreateEventScreen() {
   });
 
   // /create-event?edit=<id> edits that event instead (host only; see useHostActions().openEdit)
-  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  const { edit, groupId, groupName } = useLocalSearchParams<{ edit?: string; groupId?: string; groupName?: string }>();
   const editId = typeof edit === 'string' && edit !== '' ? edit : null;
   const editing = editId !== null;
+
+  // /create-event?groupId=<id>: "Create Group Event". It is this same form and publish flow; once the event is saved it is linked to that group.
+  // Opening /create-event without groupId behaves exactly as before.
+  const forGroup = !editing && typeof groupId === 'string' && groupId !== '' ? groupId : null;
+  const [groupGate, setGroupGate] = useState<{ state: 'checking' | 'ok' | 'denied' | 'error'; name: string; message?: string }>({
+    state: forGroup ? 'checking' : 'ok',
+    name: typeof groupName === 'string' && groupName ? groupName : 'your group',
+  });
+  // After publishing: linking the saved event to the group. A failure here never re-submits the event (see linkToGroup).
+  const [groupLink, setGroupLink] = useState<{ state: 'linking' | 'linked' | 'failed'; message?: string; retryable?: boolean } | null>(null);
   const [original, setOriginal] = useState<RallyEvent | null>(null);
   const [editLoad, setEditLoad] = useState<'loading' | 'ready' | 'error'>('loading');
   const [editLoadError, setEditLoadError] = useState('');
   const [savedEdit, setSavedEdit] = useState<{ changes: string[]; notifiedCount: number } | null>(null);
 
-  // Drafts are only for new events; an edit always starts from the saved event
-  const [form, setForm] = useState<FormState>(() => (editing ? initialForm() : (loadDraft() ?? initialForm())));
-  const [draftRestored, setDraftRestored] = useState(() => !editing && loadDraft() !== null);
+  // Drafts are only for new events; an edit always starts from the saved event. A saved draft is loaded from the
+  // server right after the screen opens, so it survives closing or restarting the app.
+  const [form, setForm] = useState<FormState>(() => initialForm());
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftNote, setDraftNote] = useState<string | null>(null); // e.g. "the date had passed, so it was reset"
+  const [draftStatus, setDraftStatus] = useState<'loading' | 'ready' | 'unavailable'>(editing ? 'ready' : 'loading');
+  const [savingDraft, setSavingDraft] = useState(false);
+
+  // Look for a saved draft once (new events only). The form is held back until this answers, so a restored draft can't
+  // overwrite what the host has already typed. A network error just opens a blank form.
+  useEffect(() => {
+    if (editing) return;
+    let cancelled = false;
+    fetchDraft().then((result) => {
+      if (cancelled) return;
+      if (result.kind === 'found') {
+        setForm(result.form);
+        setDraftRestored(true);
+        setDraftNote(result.note);
+      }
+      setDraftStatus(result.kind === 'unavailable' ? 'unavailable' : 'ready');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editing]);
   const [phase, setPhase] = useState<Phase>('editing');
   const [showErrors, setShowErrors] = useState(false);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -157,6 +193,25 @@ export default function CreateEventScreen() {
   const [needsRetry, setNeedsRetry] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [recurringNote, setRecurringNote] = useState(false);
+
+  // Group Event only: confirm the user can still manage the group before showing the form (the server enforces it again when linking)
+  useEffect(() => {
+    if (!forGroup) return;
+    let active = true;
+    getGroup(forGroup)
+      .then((group) => {
+        if (!active) return;
+        if (!group.isMember || !canManageGroup(group)) {
+          setGroupGate({ state: 'denied', name: group.name, message: 'Only a group owner or admin can create events for this group.' });
+        } else setGroupGate({ state: 'ok', name: group.name });
+      })
+      .catch(() => {
+        if (active) setGroupGate((g) => ({ ...g, state: 'error', message: "Couldn't check your permission for this group. Check your connection and try again." }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [forGroup]);
 
   // One request at a time, and one request id per distinct form content (reused when the same content is retried)
   const inFlight = useRef(false);
@@ -251,17 +306,55 @@ export default function CreateEventScreen() {
 
   function leave() {
     if (router.canGoBack()) router.back();
+    else if (forGroup) router.replace({ pathname: '/groups/[id]', params: { id: forGroup } });
     else router.replace('/events');
   }
 
+  // Links the just-saved event to the group, using the event id the server returned. Retrying this only repeats the link
+  // (POST /groups/:id/events, which is safe to repeat); it never calls createEvent again, so no duplicate event can result.
+  async function linkToGroup(eventId: string, title: string) {
+    if (!forGroup) return;
+    setGroupLink({ state: 'linking' });
+    try {
+      await linkGroupEvent(forGroup, eventId);
+      setGroupLink({ state: 'linked' });
+      setGroupFlash(`"${title}" was created and added to ${groupGate.name}.`);
+      leave(); // back to the group, whose Events list reloads when it comes into view
+    } catch (err) {
+      const f = describeLinkError(err);
+      setGroupLink({ state: 'failed', message: f.message, retryable: f.retryable });
+    }
+  }
+
   // Drafts live in memory only (see draft.ts). A blank form has nothing worth saving.
-  function saveDraftAndExit() {
-    if (!isBlank(form)) saveDraft(form);
-    leave();
+  // Saves the form to the user's account and only leaves once the server confirms; on any problem it stays here and says so
+  async function saveDraftAndExit() {
+    if (savingDraft || inFlight.current) return;
+    if (isBlank(form)) {
+      leave();
+      return;
+    }
+    if (draftStatus === 'unavailable') {
+      setBanner({ tone: 'error', text: "Drafts aren't set up on the server yet, so this form can't be saved. You can still publish it." });
+      return;
+    }
+    setSavingDraft(true);
+    setBanner(null);
+    const result = await saveDraft(form);
+    setSavingDraft(false);
+    if (result.kind === 'saved') {
+      leave();
+      return;
+    }
+    if (result.kind === 'unavailable') setDraftStatus('unavailable');
+    setBanner({
+      tone: 'error',
+      text: result.kind === 'unavailable' ? "Drafts aren't set up on the server yet, so this form can't be saved. You can still publish it." : `${result.message} Your form is still here.`,
+    });
   }
 
   function discardDraft() {
-    clearDraft();
+    void deleteDraft();
     attempt.current = null;
     uncertainId.current = null;
     setForm(initialForm());
@@ -324,9 +417,10 @@ export default function CreateEventScreen() {
 
       switch (result.kind) {
         case 'created':
-          clearDraft();
+          void deleteDraft(); // a published event no longer needs its draft
           setPublished({ event: result.event, invitedCount: result.invitedCount, recovered: result.replay && uncertainId.current === requestId });
           setPhase('published');
+          if (forGroup) void linkToGroup(result.event.id, result.event.title);
           return;
         case 'invalid':
           setServerFields(result.fields);
@@ -427,7 +521,45 @@ export default function CreateEventScreen() {
   const submitting = phase === 'submitting';
   const today = startOfDay(new Date());
   const locked = form.liveNow; // "Happening Right Now" fixes the date and start time
-  const screenTitle = editing ? 'Edit Event' : 'Create Event';
+  const screenTitle = editing ? 'Edit Event' : forGroup ? 'Create Group Event' : 'Create Event';
+
+  // ---- Group Event: only owners/admins get the form ----
+  if (forGroup && groupGate.state !== 'ok') {
+    return (
+      <SafeAreaView style={styles.screen} edges={['bottom']}>
+        <TopBar title={screenTitle} onBack={leave} />
+        <View style={[styles.page, styles.centerBox]}>
+          {groupGate.state === 'checking' ? (
+            <>
+              <ActivityIndicator color={colors.maroon} />
+              <Text style={styles.mutedCenter}>Checking your permission for {groupGate.name}…</Text>
+            </>
+          ) : (
+            <>
+              <MaterialIcons name={groupGate.state === 'denied' ? 'lock-outline' : 'cloud-off'} size={36} color={ui.textMuted} />
+              <Text style={styles.mutedCenter}>{groupGate.message}</Text>
+              <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={leave}>
+                <Text style={styles.primaryButtonText}>Back to group</Text>
+              </Pressable>
+            </>
+          )}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // ---- New event: hold the form for the (brief) saved-draft check ----
+  if (!editing && draftStatus === 'loading') {
+    return (
+      <SafeAreaView style={styles.screen} edges={['bottom']}>
+        <TopBar title={screenTitle} onBack={leave} />
+        <View style={[styles.page, styles.centerBox]}>
+          <ActivityIndicator color={colors.maroon} />
+          <Text style={styles.mutedCenter}>Checking for a saved draft…</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   // ---- Editing: loading, or an event that can't be edited ----
   if (editing) {
@@ -513,12 +645,35 @@ export default function CreateEventScreen() {
                 {event.visibility === 'public' ? 'Public event' : `Invite-only · ${invitedCount} ${invitedCount === 1 ? 'person' : 'people'} invited`}
               </Text>
               <Text style={styles.idText}>Event id: {event.id}</Text>
-              <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={startOver}>
-                <Text style={styles.primaryButtonText}>Create another event</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" style={styles.linkButton} onPress={leave}>
-                <Text style={styles.linkText}>Done</Text>
-              </Pressable>
+              {forGroup && groupLink?.state === 'linking' && (
+                <View style={styles.groupNotice}>
+                  <ActivityIndicator color={colors.maroon} />
+                  <Text style={styles.groupNoticeText}>Adding it to {groupGate.name}…</Text>
+                </View>
+              )}
+              {forGroup && groupLink?.state === 'failed' && (
+                <View style={[styles.groupNotice, { flexDirection: 'column', alignItems: 'stretch' }]} accessibilityRole="alert">
+                  <Text style={styles.groupNoticeText}>
+                    Your event was saved and is published, but it isn&apos;t in {groupGate.name} yet. {groupLink.message}
+                  </Text>
+                  {groupLink.retryable && (
+                    <Pressable accessibilityRole="button" accessibilityLabel="Retry linking to the group" style={styles.primaryButton} onPress={() => linkToGroup(event.id, event.title)}>
+                      <Text style={styles.primaryButtonText}>Retry linking</Text>
+                    </Pressable>
+                  )}
+                  <Text style={styles.mutedCenter}>Retrying only adds this same event to the group. It won&apos;t create another one.</Text>
+                </View>
+              )}
+              {!forGroup && (
+                <Pressable accessibilityRole="button" style={styles.primaryButton} onPress={startOver}>
+                  <Text style={styles.primaryButtonText}>Create another event</Text>
+                </Pressable>
+              )}
+              {(!forGroup || groupLink?.state === 'failed') && (
+                <Pressable accessibilityRole="button" style={styles.linkButton} onPress={leave}>
+                  <Text style={styles.linkText}>{forGroup ? 'Back to group' : 'Done'}</Text>
+                </Pressable>
+              )}
             </View>
           </View>
         </ScrollView>
@@ -540,10 +695,19 @@ export default function CreateEventScreen() {
               </Pressable>
             </View>
 
+            {forGroup && (
+              <View style={styles.groupNotice} accessibilityRole="summary">
+                <MaterialIcons name="groups" size={20} color={colors.maroon} />
+                <Text style={styles.groupNoticeText}>
+                  Creating an event for <Text style={{ fontFamily: 'PlusJakartaSans_700Bold' }}>{groupGate.name}</Text>. Once it&apos;s published, it&apos;s added to the group&apos;s events.
+                </Text>
+              </View>
+            )}
+
             {draftRestored && (
               <View style={styles.draftBanner}>
                 <MaterialIcons name="edit-note" size={18} color={colors.orange} />
-                <Text style={styles.draftText}>Draft restored. Drafts are kept in memory only, so they are lost if you close or reload the app.</Text>
+                <Text style={styles.draftText}>Draft restored from your account.{draftNote ? ` ${draftNote}` : ''}</Text>
                 <Pressable accessibilityRole="button" accessibilityLabel="Discard draft" hitSlop={8} onPress={discardDraft}>
                   <Text style={styles.draftDiscard}>Discard</Text>
                 </Pressable>
@@ -714,13 +878,13 @@ export default function CreateEventScreen() {
             {/* Location */}
             <Card>
               <CardTitle icon="fmd-good" required color={colors.orange} right={<Text style={styles.maroonSmall}>VT Blacksburg</Text>}>
-                Campus Location
+                Location
               </CardTitle>
               <LocationPicker
-                landmarkId={form.landmarkId}
+                place={form.place}
                 query={form.locationQuery}
                 onQueryChange={(locationQuery) => setForm((current) => ({ ...current, locationQuery }))}
-                onSelect={(landmarkId) => update({ landmarkId })}
+                onSelect={(place) => update({ place })}
                 error={errors.location}
               />
               <Text style={partStyles.smallLabel}>Exact Meeting Spot Note</Text>
@@ -764,6 +928,40 @@ export default function CreateEventScreen() {
                 <Chip label="Unlimited spots" selected={form.unlimited} onPress={() => update({ unlimited: !form.unlimited })} />
               </View>
               <FieldError message={errors.capacity} />
+            </Card>
+
+            {/* Sign-up and cancellation cutoffs */}
+            <Card>
+              <CardTitle icon="event-available" color={colors.maroon}>
+                Sign-ups & Cancellations
+              </CardTitle>
+              {form.liveNow ? (
+                <Text style={partStyles.noteText}>Cutoffs aren&apos;t available for Happening Right Now events.</Text>
+              ) : (
+                <>
+                  <Text style={partStyles.sectionLabel}>RSVPs close</Text>
+                  <View style={partStyles.wrapRow}>
+                    {RSVP_OPTIONS.map((option) => (
+                      <Chip key={option.key} label={option.label} selected={form.rsvpOption === option.key} onPress={() => update({ rsvpOption: option.key })} />
+                    ))}
+                    {form.keptRsvpDeadline !== null && (
+                      <Chip label={`Keep current (${new Date(form.keptRsvpDeadline).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})`} selected={form.rsvpOption === 'keep'} onPress={() => update({ rsvpOption: 'keep' })} />
+                    )}
+                  </View>
+                  <FieldError message={errors.rsvpDeadline} />
+                  <Text style={partStyles.sectionLabel}>Guests can cancel until</Text>
+                  <View style={partStyles.wrapRow}>
+                    {CANCEL_OPTIONS.map((option) => (
+                      <Chip key={option.key} label={option.label} selected={form.cancelOption === option.key} onPress={() => update({ cancelOption: option.key })} />
+                    ))}
+                    {form.keptCancelDeadline !== null && (
+                      <Chip label={`Keep current (${new Date(form.keptCancelDeadline).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})`} selected={form.cancelOption === 'keep'} onPress={() => update({ cancelOption: 'keep' })} />
+                    )}
+                  </View>
+                  <FieldError message={errors.cancelDeadline} />
+                  <Text style={partStyles.noteText}>Without a cutoff, RSVPs stay open until the event ends and guests can cancel until it starts.</Text>
+                </>
+              )}
             </Card>
 
             {/* Privacy */}
@@ -969,13 +1167,16 @@ export default function CreateEventScreen() {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Save as draft and exit"
-              accessibilityHint="Keeps this form in memory until the app is closed"
-              disabled={submitting}
+              accessibilityHint="Saves this form to your account so you can finish it later"
+              accessibilityState={{ busy: savingDraft }}
+              disabled={submitting || savingDraft}
               onPress={saveDraftAndExit}
               style={styles.draftButton}>
-              <Text style={styles.draftButtonText}>Save as Draft & Exit</Text>
+              <Text style={styles.draftButtonText}>{savingDraft ? 'Saving draft…' : 'Save as Draft & Exit'}</Text>
             </Pressable>
-            <Text style={styles.draftCaption}>Drafts are kept on this device only until you close the app.</Text>
+            <Text style={styles.draftCaption}>
+              {draftStatus === 'unavailable' ? "Drafts aren't available yet (server setup pending)." : forGroup ? 'Drafts keep the form only. Open Create Group Event from the group again to finish and add it to the group.' : 'Drafts are saved to your account so you can finish them later.'}
+            </Text>
             </>
             )}
           </View>
@@ -996,6 +1197,8 @@ const styles = StyleSheet.create({
   cancelButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingRight: 12 },
   cancelText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13, color: ui.textMuted },
 
+  groupNotice: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: ui.warnBackground },
+  groupNoticeText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, lineHeight: 17, color: ui.text },
   draftBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, backgroundColor: ui.warnBackground },
   draftText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, lineHeight: 15, color: ui.text },
   draftDiscard: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: colors.maroon },

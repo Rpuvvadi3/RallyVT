@@ -18,4 +18,4 @@ function uuidParam(message) {
   };
 }
 
-module.exports = { UUID_RE, sendError, uuidParam };
+module.exports = { sendError, uuidParam };
