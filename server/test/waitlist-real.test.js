@@ -2,6 +2,7 @@
 // proven any other way). Skipped unless TEST_DATABASE_URL points at a LOCAL database with the migrations applied. It wipes
 // that database's events and users, so it refuses to run anywhere else.
 //   TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:55432/rally_test npm test
+const crypto = require('node:crypto');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -63,15 +64,21 @@ async function call(method, path, user, body) {
 
 const HOUR = 60 * 60 * 1000;
 
-async function newEvent(host, { capacity = 1, startsInMs = 24 * HOUR, visibility = 'public', rsvpDeadline = null } = {}) {
+async function newEvent(host, { capacity = 1, startsInMs = 24 * HOUR, visibility = 'public', rsvpDeadline = null, waitlistEnabled = true, reminders = '1h' } = {}) {
   const startsAt = new Date(Date.now() + startsInMs);
   const { rows } = await db.query(
-    `INSERT INTO events (host_id, title, starts_at, ends_at, rsvp_deadline, location_name, latitude, longitude, capacity, visibility)
-     VALUES ($1, 'Spikeball', $2, $3, $4, 'Drillfield', 37.2284, -80.4234, $5, $6) RETURNING id`,
-    [host.id, startsAt, new Date(startsAt.getTime() + 2 * HOUR), rsvpDeadline, capacity, visibility]
+    `INSERT INTO events (host_id, title, starts_at, ends_at, rsvp_deadline, location_name, latitude, longitude, capacity, visibility, waitlist_enabled, reminders)
+     VALUES ($1, 'Spikeball', $2, $3, $4, 'Drillfield', 37.2284, -80.4234, $5, $6, $7, $8) RETURNING id`,
+    [host.id, startsAt, new Date(startsAt.getTime() + 2 * HOUR), rsvpDeadline, capacity, visibility, waitlistEnabled, reminders]
   );
   return rows[0].id;
 }
+
+// Makes an event (and its RSVPs) look like they were made long ago, so reminders aren't skipped as "they already know"
+const madeLongAgo = (id) => Promise.all([
+  db.query(`UPDATE events SET created_at = now() - interval '3 days' WHERE id = $1`, [id]),
+  db.query(`UPDATE event_rsvps SET created_at = now() - interval '3 days' WHERE event_id = $1`, [id]),
+]);
 
 // An event that's full, with the given people in line in that order
 async function fullEvent(host, goer, line = [], options = {}) {
@@ -545,6 +552,113 @@ test('no host reminder if they created it inside the hour, cancelled it, or mute
   assert.deepEqual(await typesFor(justMade), []);
   assert.deepEqual(await typesFor(cancelledBy), []);
   assert.deepEqual(await typesFor(muted), []);
+});
+
+test('reminders follow the host: 1 day before says the day, and the host gets their own wording', real, async () => {
+  const [host, goer] = await Promise.all(Array.from({ length: 2 }, newUser));
+  const id = await newEvent(host, { capacity: 5, startsInMs: 23.5 * HOUR, reminders: '1d' });
+  await call('POST', `/events/${id}/rsvp`, goer);
+  await madeLongAgo(id);
+
+  await scheduler.tick();
+  await scheduler.tick();
+
+  const cards = (await inbox(goer)).notifications;
+  assert.deepEqual(cards.map((n) => n.type), ['event_reminder']);
+  assert.match(cards[0].body, /^Starts (today|tomorrow) at \d+:\d\d (AM|PM) at Drillfield\.$/);
+  assert.equal((await inbox(host)).notifications[0].body, 'An event you are hosting begins in 1 day.');
+});
+
+test('"both" sends a day-before and an hour-before reminder; each choice sends only its own', real, async () => {
+  const [host, goer] = await Promise.all(Array.from({ length: 2 }, newUser));
+  const both = await newEvent(host, { capacity: 5, startsInMs: 23.5 * HOUR, reminders: 'both' });
+  const hourOnly = await newEvent(host, { capacity: 5, startsInMs: 23.5 * HOUR, reminders: '1h' });
+  const dayOnly = await newEvent(host, { capacity: 5, startsInMs: 30 * 60 * 1000, reminders: '1d' });
+  for (const id of [both, hourOnly, dayOnly]) {
+    await call('POST', `/events/${id}/rsvp`, goer);
+    await madeLongAgo(id);
+  }
+
+  await scheduler.tick();
+  let bodies = (await inbox(goer)).notifications.map((n) => `${n.eventId === both ? 'both' : n.eventId === hourOnly ? 'hourOnly' : 'dayOnly'}: ${n.body}`);
+  assert.deepEqual(bodies.map((b) => b.split(':')[0]), ['both']); // a day before: only "both" (dayOnly is too close now)
+
+  // A day later, the same event is 30 minutes away: now the hour-before one arrives too
+  await db.query(`UPDATE events SET starts_at = now() + interval '30 minutes', ends_at = now() + interval '150 minutes' WHERE id = $1`, [both]);
+  await scheduler.tick();
+  const cards = (await inbox(goer)).notifications.filter((n) => n.eventId === both);
+  assert.equal(cards.length, 2);
+  assert.ok(cards.some((n) => /^Starts at /.test(n.body)));
+  assert.ok(cards.some((n) => /^Starts (today|tomorrow) at /.test(n.body)));
+  bodies = (await inbox(goer)).notifications.filter((n) => n.eventId !== both);
+  assert.deepEqual(bodies, []); // "1h" at 23.5 hours and "1d" at 30 minutes: nothing (yet)
+});
+
+// ---- the host's waitlist choice ----
+
+test('with the waitlist off, a full event is just full', real, async () => {
+  const [host, goer, a] = await Promise.all(Array.from({ length: 3 }, newUser));
+  const id = await newEvent(host, { waitlistEnabled: false });
+  await call('POST', `/events/${id}/rsvp`, goer);
+
+  const joined = await call('POST', `/events/${id}/waitlist`, a);
+  assert.equal(joined.status, 409);
+  assert.equal(joined.body.code, 'no-waitlist');
+  const event = await getEvent(id, a);
+  assert.equal(event.waitlistEnabled, false);
+  assert.equal(event.waitlistCount, 0);
+});
+
+test('turning the waitlist off tells the people waiting, keeps a reserved spot, and notifies nobody else', real, async () => {
+  const [host, goer, a, b, c] = await Promise.all(Array.from({ length: 5 }, newUser));
+  const id = await fullEvent(host, goer, [a, b, c]);
+  await call('DELETE', `/events/${id}/rsvp`, goer); // a now holds the spot
+
+  const edit = await call('PATCH', `/events/${id}`, host, editBody(await getEvent(id, host), { waitlistEnabled: false }));
+  assert.equal(edit.status, 200);
+  assert.deepEqual(edit.body.changes, []);
+  assert.equal(edit.body.event.waitlistEnabled, false);
+
+  for (const person of [b, c]) {
+    const cards = (await inbox(person)).notifications;
+    assert.deepEqual(cards.map((n) => n.type), ['waitlist_closed']);
+    assert.equal(cards[0].body, 'The host turned off the waitlist for this rally.');
+  }
+  assert.deepEqual(await typesFor(a), ['waitlist_offer']); // no "event updated" for a settings change
+  assert.equal((await call('POST', `/events/${id}/waitlist/claim`, a)).status, 200);
+  assert.equal((await getEvent(id, host)).waitlistCount, 0);
+});
+
+test('Create Event saves the waitlist and reminder choices, and rejects bad ones', real, async () => {
+  const host = await newUser();
+  const startsAt = new Date(Date.now() + 2 * 24 * HOUR);
+  const body = (extra) => ({
+    id: crypto.randomUUID(),
+    title: 'Spikeball',
+    category: 'sports',
+    startsAt: startsAt.toISOString(),
+    endsAt: new Date(startsAt.getTime() + 2 * HOUR).toISOString(),
+    locationName: 'Drillfield',
+    latitude: 37.2284,
+    longitude: -80.4234,
+    capacity: 5,
+    visibility: 'public',
+    ...extra,
+  });
+
+  const made = await call('POST', '/events', host, body({ waitlistEnabled: false, reminders: 'both' }));
+  assert.equal(made.status, 201);
+  const event = await getEvent(made.body.event.id, host);
+  assert.equal(event.waitlistEnabled, false);
+  assert.equal(event.reminders, 'both');
+
+  const defaults = await call('POST', '/events', host, body({}));
+  assert.equal((await getEvent(defaults.body.event.id, host)).waitlistEnabled, true);
+  assert.equal((await getEvent(defaults.body.event.id, host)).reminders, '1h');
+
+  const bad = await call('POST', '/events', host, body({ waitlistEnabled: 'yes', reminders: 'weekly' }));
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.fields.waitlistEnabled && bad.body.fields.reminders);
 });
 
 // ---- the inbox ----

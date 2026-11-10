@@ -1,7 +1,10 @@
 // Shapes the events API will return. Field names follow server/db/migrations/002_events.sql
 // (snake_case columns -> camelCase) plus a few joined/computed fields noted below.
 
-export type EventCategory = 'sports' | 'study' | 'food' | 'social' | 'outdoors' | 'arts' | 'other';
+// When reminders go out: 1 hour before, 1 day before, or both (events.reminders)
+export type ReminderChoice = '1h' | '1d' | 'both';
+
+export type EventCategory ='sports' | 'study' | 'food' | 'social' | 'outdoors' | 'arts' | 'other';
 
 export type EventHost = {
   id: string;
@@ -36,6 +39,8 @@ export type RallyEvent = {
   latitude: number;
   longitude: number;
   capacity: number | null; // null = unlimited
+  waitlistEnabled: boolean; // false = the host turned the waitlist off, so a full event is just full
+  reminders: ReminderChoice; // when the host and everyone going are reminded
   visibility: 'public' | 'invite_only';
   status: 'active' | 'cancelled';
   host: EventHost; // joined from profiles

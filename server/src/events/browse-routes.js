@@ -18,7 +18,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const EVENT_SELECT = `
   SELECT e.id, e.title, e.description, e.category, e.tags, e.cover_image_url, e.starts_at, e.ends_at,
          e.rsvp_deadline, e.cancel_deadline, e.location_name, e.location_details, e.latitude, e.longitude,
-         e.capacity, e.visibility, e.status, e.host_id,
+         e.capacity, e.waitlist_enabled, e.reminders, e.visibility, e.status, e.host_id,
          COALESCE(hp.full_name, NULLIF(TRIM(CONCAT_WS(' ', hu.first_name, hu.last_name)), ''), split_part(hu.email, '@', 1)) AS host_name,
          hp.year AS host_year, hu.class_year AS host_class_year, hp.major AS host_major,
          COALESCE(NULLIF(hp.photo_url, ''), hu.photo_url) AS host_photo,
@@ -71,6 +71,8 @@ function toEvent(row, userId) {
     latitude: row.latitude,
     longitude: row.longitude,
     capacity: row.capacity,
+    waitlistEnabled: row.waitlist_enabled, // false = a full event is just full (the host turned the waitlist off)
+    reminders: row.reminders, // when reminders go out: '1h', '1d' or 'both'
     visibility: row.visibility,
     status: row.status,
     host: {
@@ -278,6 +280,7 @@ router.post('/:id/waitlist', (req, res) =>
     const notAllowed = await refuseUnlessCanJoin(client, event, req.userId);
     if (notAllowed) return notAllowed;
     if ((await spotsFree(client, event)) > 0) return { status: 409, error: 'This rally has open spots, so you can RSVP now.', code: 'spots-open' };
+    if (!event.waitlist_enabled) return { status: 409, error: "This rally is full, and the host isn't using a waitlist.", code: 'no-waitlist' };
     await client.query('INSERT INTO event_waitlist (event_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [event.id, req.userId]);
     return null;
   })
@@ -395,18 +398,26 @@ router.patch('/:id', (req, res) => {
 
       changes = describeChanges(event, value);
       title = value.title;
-      if (changes.length === 0) return null;
+      // The waitlist and reminder choices are saved, but changing them alone doesn't notify anyone (nothing about the rally
+      // itself changed). Turning the waitlist off clears the line, and the people in it are told (settleWaitlist).
+      const settingsChanged =
+        (value.waitlistEnabled !== undefined && value.waitlistEnabled !== event.waitlist_enabled) ||
+        (value.reminders !== undefined && value.reminders !== event.reminders);
+      if (changes.length === 0 && !settingsChanged) return null;
       await client.query(
         `UPDATE events SET title = $2, description = $3, category = $4, tags = $5, starts_at = $6, ends_at = $7,
                 location_name = $8, location_details = $9, latitude = $10, longitude = $11, capacity = $12,
                 rsvp_deadline = CASE WHEN $13::boolean THEN $14::timestamptz ELSE rsvp_deadline END,
                 cancel_deadline = CASE WHEN $13::boolean THEN $15::timestamptz ELSE cancel_deadline END,
+                waitlist_enabled = COALESCE($16::boolean, waitlist_enabled),
+                reminders = COALESCE($17::text, reminders),
                 updated_at = now()
          WHERE id = $1`,
         [
           event.id, value.title, value.description, value.category, value.tags, value.startsAt, value.endsAt,
           value.locationName, value.locationDetails, value.latitude, value.longitude, value.capacity,
           value.deadlinesProvided, value.rsvpDeadline, value.cancelDeadline,
+          value.waitlistEnabled ?? null, value.reminders ?? null,
         ]
       );
       return null;

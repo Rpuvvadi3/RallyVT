@@ -29,7 +29,7 @@ async function settleWaitlist(client, eventId) {
   if (hasLine.rowCount === 0) return;
 
   const found = await client.query(
-    `SELECT e.id, e.title, e.capacity, e.status, ${CLOSES_AT} AS closes_at, ${CLOSES_AT} <= now() AS closed
+    `SELECT e.id, e.title, e.capacity, e.status, e.waitlist_enabled, ${CLOSES_AT} AS closes_at, ${CLOSES_AT} <= now() AS closed
      FROM events e WHERE e.id = $1`,
     [eventId]
   );
@@ -48,24 +48,30 @@ async function settleWaitlist(client, eventId) {
     client
   );
 
-  if (event.closed) {
+  // The host may have moved the deadline or start earlier: an offer can't outlast RSVPs
+  await client.query(
+    'UPDATE event_waitlist SET offer_expires_at = $2 WHERE event_id = $1 AND offer_expires_at > $2',
+    [eventId, event.closes_at]
+  );
+
+  // The line closes when RSVPs close, or when the host turns the waitlist off. Everyone still waiting is told and removed.
+  // Someone already holding a reserved spot keeps it until it's claimed or runs out: it was promised to them.
+  if (event.closed || !event.waitlist_enabled) {
     const closed = await client.query(
       'DELETE FROM event_waitlist WHERE event_id = $1 AND offer_expires_at IS NULL RETURNING user_id',
       [eventId]
     );
     await notifyUsers(
       closed.rows.map((row) => row.user_id),
-      { ...about, type: 'waitlist_closed', body: "RSVPs have closed and a spot didn't open up in time." },
+      {
+        ...about,
+        type: 'waitlist_closed',
+        body: event.closed ? "RSVPs have closed and a spot didn't open up in time." : 'The host turned off the waitlist for this rally.',
+      },
       client
     );
     return;
   }
-
-  // The host may have moved the deadline or start earlier: an offer can't outlast RSVPs
-  await client.query(
-    'UPDATE event_waitlist SET offer_expires_at = $2 WHERE event_id = $1 AND offer_expires_at > $2',
-    [eventId, event.closes_at]
-  );
 
   let free = null; // null = no limit, for when the host removed the capacity
   if (event.capacity != null) {

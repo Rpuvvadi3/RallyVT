@@ -1,6 +1,8 @@
 // Form state, validation and the request payload for Event Creation.
 // The server (server/src/events/validate.js) re-checks everything here and is the source of truth.
 
+import type { ReminderChoice } from '@/lib/events/types';
+
 import type { Landmark } from './landmarks';
 
 export const TITLE_MAX = 60;
@@ -85,6 +87,13 @@ export const CANCEL_OPTIONS: { key: Exclude<CancelOption, 'keep'>; label: string
   { key: '48h', label: '48 hours before', minutesBefore: 2880 },
 ];
 
+// ---- When the host and everyone going get a reminder (events.reminders) ----
+export const REMINDER_OPTIONS: { key: ReminderChoice; label: string }[] = [
+  { key: '1h', label: '1 hour before' },
+  { key: '1d', label: '1 day before' },
+  { key: 'both', label: 'Both' },
+];
+
 // Which preset a saved deadline corresponds to (within a minute), or 'keep' when it matches none of them
 function matchPreset<K extends string>(
   startIso: string,
@@ -129,6 +138,8 @@ export interface FormState {
   locationDetails: string;
   unlimited: boolean;
   capacityText: string;
+  waitlist: boolean; // a full event lets people line up for a spot (only shown when there's a capacity)
+  reminders: ReminderChoice;
   visibility: Visibility;
   inviteInput: string;
   invites: string[];
@@ -215,6 +226,8 @@ export function initialForm(now: Date = new Date()): FormState {
     locationDetails: '',
     unlimited: false,
     capacityText: '24',
+    waitlist: true,
+    reminders: '1h',
     visibility: 'public',
     inviteInput: '',
     invites: [],
@@ -243,6 +256,8 @@ export interface EditableEvent {
   latitude: number;
   longitude: number;
   capacity: number | null;
+  waitlistEnabled?: boolean;
+  reminders?: ReminderChoice;
   visibility: Visibility;
   rsvpDeadline: string | null;
   cancelDeadline: string | null;
@@ -275,6 +290,8 @@ export function formFromEvent(event: EditableEvent, now: Date = new Date()): For
     locationDetails: event.locationDetails ?? '',
     unlimited: event.capacity == null,
     capacityText: event.capacity == null ? '24' : String(event.capacity),
+    waitlist: event.waitlistEnabled ?? true,
+    reminders: event.reminders ?? '1h',
     visibility: event.visibility,
     description: event.description ?? '',
     bring,
@@ -437,6 +454,8 @@ export interface EventPayload {
   latitude: number;
   longitude: number;
   capacity: number | null;
+  waitlistEnabled: boolean;
+  reminders: ReminderChoice;
   visibility: Visibility;
   invites: string[];
 }
@@ -471,6 +490,8 @@ export function buildPayload(form: FormState, id: string): EventPayload {
     latitude: place.latitude,
     longitude: place.longitude,
     capacity,
+    waitlistEnabled: form.waitlist,
+    reminders: form.reminders,
     visibility: form.visibility,
     invites: form.visibility === 'invite_only' ? form.invites : [],
   };

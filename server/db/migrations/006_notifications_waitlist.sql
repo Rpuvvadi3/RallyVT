@@ -1,5 +1,6 @@
--- Event waitlists and the in-app notifications inbox.
--- Run after 002_events.sql. Only adds new tables, so it is safe on a database with data.
+-- Event waitlists, the in-app notifications inbox, and the host's waitlist and reminder choices.
+-- Run after 002_events.sql. Adds new tables, plus two columns on events with defaults, so it is safe on a database with
+-- data: existing events get a waitlist and the 1-hour reminder, which is how they already behaved.
 
 -- One row per person in line for a full event. Their number isn't stored: it's worked out from seq, so nobody has to be
 -- renumbered when someone leaves.
@@ -36,6 +37,17 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS notifications_feed_idx ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS notifications_unread_idx ON notifications (user_id) WHERE read_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_group_idx ON notifications (user_id, group_key) WHERE group_key IS NOT NULL;
+
+-- The host's choices in Create Event.
+-- waitlist_enabled: whether a full event lets people line up for a spot (only matters when there's a capacity).
+-- reminders: when the host and everyone going are reminded: '1h' (1 hour before), '1d' (1 day before), or 'both'.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS waitlist_enabled boolean NOT NULL DEFAULT true;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS reminders text NOT NULL DEFAULT '1h';
+DO $$
+BEGIN
+  ALTER TABLE events ADD CONSTRAINT events_reminders_check CHECK (reminders IN ('1h', '1d', 'both'));
+EXCEPTION WHEN duplicate_object THEN NULL; -- already added: running this file twice is fine
+END $$;
 
 -- Which optional notification settings a user turned off. No row = everything on.
 CREATE TABLE IF NOT EXISTS notification_settings (
