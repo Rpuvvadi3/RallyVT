@@ -64,8 +64,28 @@ Events come back in the app's `RallyEvent` shape (`mobile/src/lib/events/types.t
 - Cancelling after the host's cancel deadline: not decided yet. For now it's allowed with a warning.
 
 ## Event chat / Messages
-- When an event ends, its chat closes and becomes read-only. The details page has a "View History" placeholder.
+- Run `npm run db:run -- db/migrations/007_event_chat.sql` once (adds `event_messages` and `event_chat_reads`).
+- Every event has one group chat (`server/src/chat/`, app: `app/events/chat/[id].tsx`, Messages tab: `app/events/messages.tsx`).
+- **Who's in it:** the host + everyone with an RSVP. Cancelling an RSVP removes you. Invited-but-not-accepted can't see it.
+  All rules are in `getChatAccess()` (`server/src/chat/access.js`).
+- **Posting:** while the event is active and not over. After it ends or is cancelled the chat is read-only (attendees keep
+  the history, since their RSVPs are kept).
+- **Deleting:** you can delete your own messages; the host can delete any. It shows "Message deleted" for everyone.
+- **Host edits/cancels** post a system line in the chat ("The host changed the time…") via `notifyParticipants()`.
+- **Live updates:** Socket.IO on the same port as the API (`server/src/chat/socket.js`). Each device joins a room for its
+  user, and new messages go to the chat's current members. Sending always goes through `POST /events/:id/messages`.
+  Rooms live in memory, so this assumes one server instance. If the live connection is down, the chat screen polls.
 - Hosts don't get notified when someone joins or cancels.
+
+## Direct messages
+- Run `npm run db:run -- db/migrations/008_direct_messages.sql` once (adds `dm_threads`, `dm_messages`, `dm_reads`).
+- One-to-one chats between friends (`server/src/dms/routes.js`, app: `app/events/dm/[id].tsx` where `id` is the friend's
+  user id, picker: `app/events/new-message.tsx`). They're mixed into the Messages tab with the rally chats, newest first.
+- **Who can message:** accepted friends only. The thread row is created on the first message. Start one from a friend's
+  profile (Message), the Friends list on your profile, or New message on the Messages tab.
+- **Unfriending:** both people keep the history, but the conversation becomes read-only.
+- **Deleting:** you can delete your own messages; they show "Message deleted" for both people.
+- **Live updates:** the same socket as event chat, with `dm:message` / `dm:deleted` sent to both people.
 
 ## Not built yet
 - Friends ("Marcus and Sarah are going"): needs a friends table; the API sends `friendsGoing: []` for now.

@@ -383,24 +383,30 @@ function EventDetails({ event }: { event: RallyEvent }) {
             </View>
           )}
 
-          {/* Event chat — closed and read-only after the event */}
-          <View style={[styles.card, styles.rowBetween, { flexDirection: 'row' }]}>
-            <View style={[styles.inline, { gap: 12, flex: 1 }]}>
-              <View style={[styles.iconCircle, { width: 40, height: 40, backgroundColor: ended ? rally.surfaceContainer : rally.secondaryFixed }]}>
-                <MaterialIcons name={ended ? 'lock' : 'forum'} size={20} color={ended ? rally.onSurfaceVariant : rally.onSecondaryFixed} />
+          {/* Event chat — for the host and everyone going; closed and read-only after the event */}
+          {(going || hosting || !ended) && (
+            <View style={[styles.card, styles.rowBetween, { flexDirection: 'row' }]}>
+              <View style={[styles.inline, { gap: 12, flex: 1 }]}>
+                <View style={[styles.iconCircle, { width: 40, height: 40, backgroundColor: ended ? rally.surfaceContainer : rally.secondaryFixed }]}>
+                  <MaterialIcons name={ended ? 'lock' : 'forum'} size={20} color={ended ? rally.onSurfaceVariant : rally.onSecondaryFixed} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.titleText}>{ended ? 'Chat History' : 'Event Chat'}</Text>
+                  <Text style={styles.labelMuted}>
+                    {ended ? 'Chat closed • Read-only' : going || hosting ? 'Coordinate with everyone going' : 'RSVP to join the conversation'}
+                  </Text>
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.titleText}>{ended ? 'Chat History' : 'Event Chat'}</Text>
-                <Text style={styles.labelMuted}>{ended ? 'Chat closed • Read-only' : 'Coordinate with everyone going'}</Text>
-              </View>
+              {(going || hosting) && (
+                <Pressable
+                  style={styles.chatBtn}
+                  accessibilityRole="button"
+                  onPress={() => router.push({ pathname: '/events/chat/[id]', params: { id: event.id } })}>
+                  <Text style={styles.labelStrong}>{ended ? 'View History' : 'View Chat'}</Text>
+                </Pressable>
+              )}
             </View>
-            <Pressable
-              style={styles.chatBtn}
-              accessibilityRole="button"
-              onPress={() => showToast(ended ? 'Chat history is coming soon' : 'Event chat is coming soon')}>
-              <Text style={styles.labelStrong}>{ended ? 'View History' : 'View Chat'}</Text>
-            </Pressable>
-          </View>
+          )}
         </View>
       </ScrollView>
 

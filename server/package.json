@@ -7,7 +7,7 @@
     "dev": "nodemon src/server.js",
     "db:check": "node scripts/check-db.js",
     "db:run": "node scripts/run-sql.js",
-    "test": "node --test test/groups.test.js test/groups-real.test.js test/groups-chat.test.js test/groups-events.test.js test/drafts.test.js test/db-guard.test.js test/waitlist-real.test.js",
+    "test": "node --test test/groups.test.js test/groups-real.test.js test/groups-chat.test.js test/groups-events.test.js test/drafts.test.js test/db-guard.test.js test/dms.test.js test/waitlist-real.test.js",
     "db:verify-local": "node scripts/verify-migrations-local.js",
     "db:verify-rollback-local": "node scripts/verify-rollback-local.js",
     "db:snapshot": "node scripts/db-snapshot.js"
@@ -24,7 +24,8 @@
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
     "nodemailer": "^10.2.1",
-    "pg": "^8.23.0"
+    "pg": "^8.23.0",
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

@@ -1,6 +1,15 @@
 // Creates notifications. This is the one place anything in the app should use to tell a user something.
-// Delivery is the in-app notification center (GET /notifications).
+// Delivery is the in-app notification center (GET /notifications). When a host edits or cancels an event,
+// notifyParticipants also posts a line in the event's chat, which everyone going sees live in Messages.
 const db = require('../db');
+const { postSystemMessage } = require('../chat/messages');
+
+// "time" -> "the time"; ["time", "location"] -> "the time and location"
+function listChanges(changes) {
+  const words = changes.map((c) => (c === 'details' ? 'category and tags' : c));
+  if (words.length <= 1) return `the ${words[0] || 'details'}`;
+  return `the ${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
 
 // Every notification type.
 // category: which filter tab it shows under in the app.
@@ -86,6 +95,12 @@ function listInWords(items) {
 // are no longer linked to the event, e.g. a waitlist that was just cleared) }
 // Returns how many people were notified. Never throws: run it after the change has committed.
 async function notifyParticipants(eventId, kind, details = {}) {
+  await postSystemMessage(
+    eventId,
+    kind === 'cancelled'
+      ? 'The host cancelled this rally. This chat is now read-only.'
+      : `The host changed ${listChanges(details.changes || [])}. Check the event details for the latest.`
+  );
   try {
     const { rows } = await db.query(
       `SELECT user_id FROM event_rsvps WHERE event_id = $1

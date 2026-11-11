@@ -198,7 +198,7 @@ function TabButton({
 }
 
 function NextEventCard({ event, onShowAttendees }: { event: RallyEvent; onShowAttendees: () => void }) {
-  const { showToast, cancel, origin, originIsUser } = useEvents();
+  const { cancel, origin, originIsUser } = useEvents();
   const { openEdit } = useHostActions();
   const hosting = isMine(event);
   const live = isLive(event);
@@ -292,7 +292,10 @@ function NextEventCard({ event, onShowAttendees }: { event: RallyEvent; onShowAt
               </Text>
             </View>
           </Pressable>
-          <Pressable style={styles.chatBtn} onPress={() => showToast('Event chat is coming soon')} accessibilityRole="button">
+          <Pressable
+            style={styles.chatBtn}
+            onPress={() => router.push({ pathname: '/events/chat/[id]', params: { id: event.id } })}
+            accessibilityRole="button">
             <MaterialIcons name="forum" size={18} color={rally.white} />
             <Text style={[styles.labelStrong, { color: rally.white }]}>Event Chat</Text>
           </Pressable>

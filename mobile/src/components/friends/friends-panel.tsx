@@ -14,6 +14,7 @@ import {
   mutualsLine,
   searchPeople,
 } from '@/lib/friends/api';
+import { openDm } from '@/lib/dms/api';
 
 import { openPerson, PersonRow, PillButton } from './person-row';
 
@@ -142,7 +143,9 @@ export function FriendsPanel() {
                 <Text style={styles.emptyText}>No friends yet. Search above to find people you know.</Text>
               )}
               {lists.friends.map((p, i) => (
-                <PersonRow key={p.id} person={p} colorIndex={i} onPress={() => openPerson(p.id)} />
+                <PersonRow key={p.id} person={p} colorIndex={i} onPress={() => openPerson(p.id)}>
+                  <PillButton label="Message" onPress={() => openDm(p.id)} />
+                </PersonRow>
               ))}
             </Section>
           </>
