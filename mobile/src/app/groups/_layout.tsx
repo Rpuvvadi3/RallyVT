@@ -11,8 +11,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { rally } from '@/constants/event-theme';
 import { EventsProvider } from '@/lib/events/events-store';
 
-// Groups section: home (index), create, and group details ([id]). Opened by URL (/groups) for now;
-// it isn't linked from the bottom navigation yet.
+// Groups section: home (index), create, and group details ([id]). Opened from the Groups button in the bottom navigation.
 export default function GroupsLayout() {
   const [fontsLoaded, fontError] = useFonts({
     PlusJakartaSans_400Regular,
