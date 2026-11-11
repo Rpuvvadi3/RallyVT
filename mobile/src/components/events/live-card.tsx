@@ -8,6 +8,7 @@ import { useEvents } from '@/lib/events/events-store';
 import { CATEGORY_META, rsvpClosed, spotsLeft } from '@/lib/events/format';
 import { isMine } from '@/lib/events/is-mine';
 import type { RallyEvent } from '@/lib/events/types';
+import { useWaitlistAction } from '@/lib/events/waitlist';
 
 import { LiveDot } from './live-dot';
 
@@ -30,6 +31,7 @@ export function LiveCard({ event, width }: { event: RallyEvent; width: number })
   const { join } = useEvents();
   const closed = rsvpClosed(event);
   const full = spotsLeft(event) === 0;
+  const waitlist = useWaitlistAction(event);
 
   return (
     <Pressable
@@ -71,6 +73,15 @@ export function LiveCard({ event, width }: { event: RallyEvent; width: number })
               <MaterialIcons name="check-circle" size={14} color={rally.tertiaryFixed} />
               <Text style={[styles.closedText, { color: rally.tertiaryFixed }]}>You&apos;re going</Text>
             </View>
+          ) : waitlist ? (
+            <Pressable onPress={waitlist.onPress} style={styles.joinBtn} accessibilityRole="button">
+              <MaterialIcons
+                name={waitlist.state === 'waiting' ? 'hourglass-top' : waitlist.state === 'offer' ? 'bolt' : 'playlist-add'}
+                size={15}
+                color={rally.onSecondaryContainer}
+              />
+              <Text style={styles.joinText}>{waitlist.label}</Text>
+            </Pressable>
           ) : closed || full ? (
             <View style={styles.closedChip}>
               <MaterialIcons name="lock-clock" size={14} color={rally.primaryFixed} />

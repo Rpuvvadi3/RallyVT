@@ -29,7 +29,7 @@ export function BottomNav({ active }: { active: Tab }) {
   return (
     <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
       <NavItem icon="calendar-today" label="Events" active={active === 'events'} onPress={() => router.replace('/events')} />
-      <NavItem icon="map" label="Campus Map" active={active === 'map'} onPress={() => router.replace('/events/map')} />
+      <NavItem icon="map" label="Map" active={active === 'map'} onPress={() => router.replace('/events/map')} />
       <View style={styles.item}>
         <Pressable
           style={styles.create}
@@ -53,6 +53,8 @@ export function BottomNav({ active }: { active: Tab }) {
         badge={unreadTotal}
         onPress={() => router.replace('/events/messages')}
       />
+      {/* Groups (teams and clubs) live in their own section with a back arrow, so this opens on top instead of replacing */}
+      <NavItem icon="groups" label="Groups" onPress={() => router.push('/groups')} />
     </View>
   );
 }

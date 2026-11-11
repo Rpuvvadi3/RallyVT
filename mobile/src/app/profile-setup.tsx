@@ -23,6 +23,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FriendsPanel } from '@/components/friends/friends-panel';
 import { API_URL, colors } from '@/constants/colors';
+import { INTERESTS } from '@/constants/interests';
 import { ApiError, apiJson, authHeaders, photoFile, resolveImageUrl } from '@/lib/api';
 import { clearSession, getSessionUser } from '@/lib/auth/session';
 
@@ -39,15 +40,6 @@ type ProfileData = {
 
 const PRONOUNS = ['they/them', 'she/her', 'he/him', 'Custom'];
 const YEARS = ['Freshman', 'Sophomore', 'Junior', 'Senior', 'Graduate'];
-const INTERESTS = [
-  { label: 'Intramural Sports', icon: 'sports-soccer' },
-  { label: 'Hackathons', icon: 'terminal' },
-  { label: 'Outdoor Rec', icon: 'hiking' },
-  { label: 'Study Groups', icon: 'local-cafe' },
-  { label: 'Live Music', icon: 'music-note' },
-  { label: 'Greek Life', icon: 'groups' },
-  { label: 'Board Games', icon: 'casino' },
-] as const;
 const BIO_LIMIT = 160;
 
 // Goes to the previous page, or to Events if this page was opened directly

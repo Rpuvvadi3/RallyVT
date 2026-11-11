@@ -48,6 +48,10 @@ export default function MyEventsScreen() {
   const schedule = [...going, ...hosting].sort(byStart);
   const next = schedule.find((e) => e.status === 'active');
   const rest = schedule.filter((e) => e.id !== next?.id);
+  // In line for a spot, with reserved spots first since those are on a timer
+  const inLine = notMine
+    .filter((e) => e.status === 'active' && e.waitlistPosition != null)
+    .sort((a, b) => Number(b.waitlistOfferExpiresAt != null) - Number(a.waitlistOfferExpiresAt != null) || byStart(a, b));
 
   return (
     <View style={styles.screen}>
@@ -114,7 +118,13 @@ export default function MyEventsScreen() {
             <View style={styles.list}>
               {rest.map((e) => (isMine(e) ? <HostRow key={e.id} event={e} showHostingTag /> : <EventRow key={e.id} event={e} />))}
             </View>
-            {!schedule.length && (
+            {inLine.length > 0 && <Text style={[styles.headline, styles.sectionTitle]}>On the Waitlist</Text>}
+            <View style={styles.list}>
+              {inLine.map((e) => (
+                <EventRow key={e.id} event={e} />
+              ))}
+            </View>
+            {!schedule.length && !inLine.length && (
               <EmptyState icon="event-available" text="Nothing coming up yet. RSVP to something on the Events tab, or host your own rally!" />
             )}
           </>

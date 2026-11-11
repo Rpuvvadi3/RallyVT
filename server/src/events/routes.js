@@ -13,7 +13,7 @@ function asHost(req, res, next) {
 
 // Columns sent back to the app (skips the generated PostGIS "location" column)
 const EVENT_COLUMNS = `id, host_id, title, description, category, tags, starts_at, ends_at, rsvp_deadline, cancel_deadline,
-  location_name, location_details, latitude, longitude, capacity, visibility, status, created_at`;
+  location_name, location_details, latitude, longitude, capacity, waitlist_enabled, reminders, visibility, status, created_at`;
 
 // Finds an event that was already saved under this id (a retry of an earlier request)
 async function findExisting(client, id) {
@@ -98,14 +98,16 @@ router.post('/', requireAuth, asHost, express.json({ limit: '32kb' }), async (re
 
     const inserted = await client.query(
       `INSERT INTO events (id, host_id, title, description, category, tags, starts_at, ends_at,
-                           location_name, location_details, latitude, longitude, capacity, visibility, rsvp_deadline, cancel_deadline)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+                           location_name, location_details, latitude, longitude, capacity, visibility, rsvp_deadline, cancel_deadline,
+                           waitlist_enabled, reminders)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
        ON CONFLICT (id) DO NOTHING
        RETURNING ${EVENT_COLUMNS}`,
       [
         value.id, hostId, value.title, value.description, value.category, value.tags,
         value.startsAt, value.endsAt, value.locationName, value.locationDetails,
         value.latitude, value.longitude, value.capacity, value.visibility, value.rsvpDeadline, value.cancelDeadline,
+        value.waitlistEnabled ?? true, value.reminders ?? '1h',
       ]
     );
 

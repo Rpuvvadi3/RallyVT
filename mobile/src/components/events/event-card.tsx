@@ -20,6 +20,7 @@ import {
 import { shareEvent } from '@/lib/events/links';
 import { isMine } from '@/lib/events/is-mine';
 import type { RallyEvent } from '@/lib/events/types';
+import { useWaitlistAction } from '@/lib/events/waitlist';
 
 import { AvatarStack } from './avatar';
 import { EventCover } from './event-cover';
@@ -53,6 +54,7 @@ export function EventCard({ event }: { event: RallyEvent }) {
   const closed = rsvpClosed(event) && !going;
   const { time, period } = clockParts(event.startsAt);
   const urgent = left != null && left > 0 && left <= 5;
+  const waitlist = useWaitlistAction(event);
 
   return (
     <Pressable
@@ -188,6 +190,8 @@ export function EventCard({ event }: { event: RallyEvent }) {
           )}
           {isMine(event) ? (
             <EditButton id={event.id} />
+          ) : waitlist ? (
+            <WaitlistButton action={waitlist} />
           ) : (
             <RsvpButton
               going={going}
@@ -212,6 +216,29 @@ export function EditButton({ id }: { id: string }) {
       style={({ pressed }) => [styles.rsvpBtn, styles.rsvpBtnCancel, pressed && { transform: [{ scale: 0.96 }] }]}>
       <MaterialIcons name="edit" size={15} color={rally.primary} />
       <Text style={[styles.rsvpText, { color: rally.primary }]}>Edit</Text>
+    </Pressable>
+  );
+}
+
+// "Join Waitlist" / "#3 on Waitlist" / "Claim Spot", shown in place of the RSVP button on cards and list rows
+export function WaitlistButton({ action }: { action: NonNullable<ReturnType<typeof useWaitlistAction>> }) {
+  const waiting = action.state === 'waiting';
+  return (
+    <Pressable
+      onPress={action.onPress}
+      accessibilityRole="button"
+      accessibilityHint={waiting ? 'Leave the waitlist' : undefined}
+      style={({ pressed }) => [
+        styles.rsvpBtn,
+        waiting ? styles.rsvpBtnCancel : action.state === 'offer' ? styles.rsvpBtnClaim : styles.rsvpBtnJoin,
+        pressed && { transform: [{ scale: 0.96 }] },
+      ]}>
+      <MaterialIcons
+        name={waiting ? 'hourglass-top' : action.state === 'offer' ? 'bolt' : 'playlist-add'}
+        size={16}
+        color={waiting ? rally.primary : rally.white}
+      />
+      <Text style={[styles.rsvpText, { color: waiting ? rally.primary : rally.white }]}>{action.label}</Text>
     </Pressable>
   );
 }
@@ -354,6 +381,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   rsvpBtnJoin: { backgroundColor: rally.primaryContainer, ...shadow.sm },
+  rsvpBtnClaim: { backgroundColor: rally.secondary, ...shadow.sm },
   rsvpBtnCancel: { backgroundColor: rally.surfaceContainerLowest, borderWidth: 1.5, borderColor: rally.primary },
   rsvpBtnDisabled: { backgroundColor: rally.surfaceDim },
   rsvpText: { fontFamily: fonts.bold, fontSize: 12, lineHeight: 16 },

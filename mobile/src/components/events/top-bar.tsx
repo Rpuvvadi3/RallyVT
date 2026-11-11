@@ -1,39 +1,24 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
-import { getNotifications } from '@/lib/friends/api';
+import { useUnreadCount } from '@/lib/notifications/api';
 
 import { IconButton } from './icon-button';
 
 type TopBarProps = {
   title: string;
   showLocation?: boolean; // "Blacksburg • VT Campus" line above the title
+  showBell?: boolean; // off on the Notifications screen itself
   onBack?: () => void;
 };
 
 // App header from the wireframes: wordmark, page title, notifications, profile
-export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
+export function TopBar({ title, showLocation = true, showBell = true, onBack }: TopBarProps) {
   const insets = useSafeAreaInsets();
-  const [unread, setUnread] = useState(0);
-
-  // Load the bell's unread count each time this page comes into view (no polling)
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      getNotifications()
-        .then((n) => {
-          if (active) setUnread(n.unreadCount);
-        })
-        .catch(() => {});
-      return () => {
-        active = false;
-      };
-    }, [])
-  );
+  const unread = useUnreadCount();
 
   return (
     <View style={[styles.bar, { paddingTop: insets.top }]}>
@@ -58,17 +43,15 @@ export function TopBar({ title, showLocation = true, onBack }: TopBarProps) {
           </View>
         </View>
         <View style={styles.right}>
-          <IconButton
-            icon="notifications-none"
-            label={unread > 0 ? `Notifications, ${unread} new` : 'Notifications'}
-            onPress={() => router.push('/events/notifications')}
-            style={styles.iconBtn}>
-            {unread > 0 && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
-              </View>
-            )}
-          </IconButton>
+          {showBell && (
+            <IconButton
+              icon={unread > 0 ? 'notifications' : 'notifications-none'}
+              label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
+              onPress={() => router.push('/events/notifications')}
+              style={styles.iconBtn}>
+              {unread > 0 && <View style={styles.badgeDot} />}
+            </IconButton>
+          )}
           <IconButton
             icon="person"
             label="Profile"
@@ -105,20 +88,16 @@ const styles = StyleSheet.create({
   location: { ...type.labelSm, color: rally.onSurfaceVariant },
   title: { ...type.titleMd, color: rally.onSurface },
   iconBtn: { width: 40, height: 40 },
-  badge: {
+  badgeDot: {
     position: 'absolute',
-    top: 4,
-    right: 4,
-    minWidth: 16,
-    height: 16,
-    paddingHorizontal: 3,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+    top: 9,
+    right: 10,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
     backgroundColor: rally.secondary,
     borderWidth: 1.5,
     borderColor: rally.surface,
   },
-  badgeText: { fontFamily: fonts.bold, fontSize: 9, lineHeight: 11, color: rally.white },
   profile: { width: 32, height: 32, borderRadius: 16, backgroundColor: rally.primary, marginLeft: 4 },
 });

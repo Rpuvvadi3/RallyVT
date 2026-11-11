@@ -57,6 +57,7 @@ import {
   normalizeInvite,
   parseCapacity,
   refreshLiveNow,
+  REMINDER_OPTIONS,
   RSVP_OPTIONS,
   resolveTimes,
   startLiveNow,
@@ -928,6 +929,28 @@ export default function CreateEventScreen() {
                 <Chip label="Unlimited spots" selected={form.unlimited} onPress={() => update({ unlimited: !form.unlimited })} />
               </View>
               <FieldError message={errors.capacity} />
+              {/* An unlimited event never fills, so the waitlist only matters with a capacity */}
+              {!form.unlimited && (
+                <View style={styles.waitlistRow}>
+                  <MaterialIcons name="format-list-numbered" size={18} color={colors.maroon} />
+                  <View style={[partStyles.flex, partStyles.shrinkable]}>
+                    <Text style={styles.waitlistTitle}>Use a waitlist when full</Text>
+                    <Text style={partStyles.noteText}>
+                      {form.waitlist
+                        ? 'People line up in order. When a spot opens, the next person gets 15 minutes to claim it.'
+                        : 'Once every spot is taken, the event just shows as full.'}
+                    </Text>
+                  </View>
+                  <Switch
+                    accessibilityLabel="Use a waitlist when full"
+                    value={form.waitlist}
+                    onValueChange={(waitlist) => update({ waitlist })}
+                    trackColor={{ false: ui.surfaceHigh, true: colors.maroon }}
+                    thumbColor={colors.white}
+                    {...WEB_ON_THUMB}
+                  />
+                </View>
+              )}
             </Card>
 
             {/* Sign-up and cancellation cutoffs */}
@@ -939,7 +962,7 @@ export default function CreateEventScreen() {
                 <Text style={partStyles.noteText}>Cutoffs aren&apos;t available for Happening Right Now events.</Text>
               ) : (
                 <>
-                  <Text style={partStyles.sectionLabel}>RSVPs close</Text>
+                  <Text style={partStyles.sectionLabel}>RSVPs should close</Text>
                   <View style={partStyles.wrapRow}>
                     {RSVP_OPTIONS.map((option) => (
                       <Chip key={option.key} label={option.label} selected={form.rsvpOption === option.key} onPress={() => update({ rsvpOption: option.key })} />
@@ -960,6 +983,26 @@ export default function CreateEventScreen() {
                   </View>
                   <FieldError message={errors.cancelDeadline} />
                   <Text style={partStyles.noteText}>Without a cutoff, RSVPs stay open until the event ends and guests can cancel until it starts.</Text>
+                </>
+              )}
+            </Card>
+
+            {/* When the host and everyone going get a reminder */}
+            <Card>
+              <CardTitle icon="alarm" color={colors.maroon}>
+                Reminders
+              </CardTitle>
+              {form.liveNow ? (
+                <Text style={partStyles.noteText}>Happening Right Now events start right away, so there are no reminders.</Text>
+              ) : (
+                <>
+                  <Text style={partStyles.sectionLabel}>Remind you and everyone going</Text>
+                  <View style={partStyles.wrapRow}>
+                    {REMINDER_OPTIONS.map((option) => (
+                      <Chip key={option.key} label={option.label} selected={form.reminders === option.key} onPress={() => update({ reminders: option.key })} />
+                    ))}
+                  </View>
+                  <Text style={partStyles.noteText}>Guests can turn reminders off for themselves in their notification settings.</Text>
                 </>
               )}
             </Card>
@@ -1186,6 +1229,9 @@ export default function CreateEventScreen() {
   );
 }
 
+// On web, Switch takes the "on" knob color from a separate prop (default teal) that React Native's types don't list
+const WEB_ON_THUMB = Platform.OS === 'web' ? { activeThumbColor: colors.white } : {};
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   scrollContent: { padding: 16, paddingBottom: 24 },
@@ -1258,6 +1304,8 @@ const styles = StyleSheet.create({
   recurringNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 12, backgroundColor: ui.warnBackground },
   recurringNoteText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, lineHeight: 15, color: ui.text },
 
+  waitlistRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: ui.surfaceSubtle },
+  waitlistTitle: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: ui.text },
   capacityStepper: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: ui.surfaceSubtle, borderRadius: 12, padding: 4 },
   capacityInput: { width: 40, height: 36, padding: 0, textAlign: 'center', fontFamily: 'PlusJakartaSans_700Bold', fontSize: 16, color: colors.maroon },
 

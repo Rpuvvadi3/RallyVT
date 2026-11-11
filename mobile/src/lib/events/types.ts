@@ -1,7 +1,10 @@
 // Shapes the events API will return. Field names follow server/db/migrations/002_events.sql
 // (snake_case columns -> camelCase) plus a few joined/computed fields noted below.
 
-export type EventCategory = 'sports' | 'study' | 'food' | 'social' | 'outdoors' | 'arts' | 'other';
+// When reminders go out: 1 hour before, 1 day before, or both (events.reminders)
+export type ReminderChoice = '1h' | '1d' | 'both';
+
+export type EventCategory ='sports' | 'study' | 'food' | 'social' | 'outdoors' | 'arts' | 'other';
 
 export type EventHost = {
   id: string;
@@ -36,10 +39,16 @@ export type RallyEvent = {
   latitude: number;
   longitude: number;
   capacity: number | null; // null = unlimited
+  waitlistEnabled: boolean; // false = the host turned the waitlist off, so a full event is just full
+  reminders: ReminderChoice; // when the host and everyone going are reminded
   visibility: 'public' | 'invite_only';
   status: 'active' | 'cancelled';
   host: EventHost; // joined from profiles
   goingCount: number; // computed: count of event_rsvps rows
+  waitlistCount: number; // computed: people in line, including anyone holding a reserved spot
+  heldCount: number; // computed: spots reserved for someone on the waitlist (taken for everyone else)
+  waitlistPosition: number | null; // the current user's number in line, or null if they aren't in it
+  waitlistOfferExpiresAt: string | null; // set while a spot is reserved for the current user
   savedCount: number; // computed: count of event_saves rows (for the host)
   friendsGoing: Person[]; // computed for the current user (placeholder until friends exist)
   isGoing: boolean; // current user has an event_rsvps row

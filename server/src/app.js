@@ -12,6 +12,7 @@ const eventDraftRoutes = require('./events/draft-routes');
 const groupRoutes = require('./groups/routes');
 const chatRoutes = require('./chat/routes');
 const dmRoutes = require('./dms/routes');
+const notificationRoutes = require('./notifications/routes');
 
 const app = express();
 
@@ -22,7 +23,7 @@ app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 app.use('/auth', authRoutes);
 app.use('/profiles', profileRoutes);
 app.use('/events', eventRoutes); // POST /events (create)
-app.use('/events', eventBrowseRoutes); // reading, RSVPs, saves, invites
+app.use('/events', eventBrowseRoutes); // reading, RSVPs, waitlists, saves, invites
 app.use('/users', userRoutes); // people search and other people's profiles
 app.use('/friends', friendRoutes); // friend requests, friends list, friend notifications
 app.use('/event-draft', eventDraftRoutes); // saved Create Event draft (needs 004_event_drafts.sql)
@@ -31,5 +32,6 @@ app.use('/places', placesRoutes); // Google Places search for the Create Event l
 app.use('/events', chatRoutes.eventChat); // event chat messages
 app.use('/chats', chatRoutes.chats); // the Messages tab's list of chats
 app.use('/dms', dmRoutes); // direct messages between friends (needs 008_direct_messages.sql)
+app.use('/notifications', notificationRoutes); // the in-app inbox (needs 009_notifications_waitlist.sql)
 
 module.exports = app;

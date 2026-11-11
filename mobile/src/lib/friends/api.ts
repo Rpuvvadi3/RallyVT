@@ -19,6 +19,7 @@ export type PersonProfile = {
     major: string;
     bio: string;
     interests: string[];
+    hostedCount: number;
   };
   friendStatus: FriendStatus;
   mutuals: Mutuals;

@@ -3,6 +3,7 @@
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CATEGORIES = ['sports', 'study', 'food', 'social', 'outdoors', 'arts', 'other'];
 const VISIBILITIES = ['public', 'invite_only'];
+const REMINDER_CHOICES = ['1h', '1d', 'both']; // 1 hour before, 1 day before, or both
 const TAG_RE = /^[a-z0-9-]{1,30}$/;
 const VT_EMAIL_RE = /^[a-z0-9._-]+@vt\.edu$/;
 
@@ -140,6 +141,19 @@ function validateEvent(body, now = new Date()) {
     }
   }
 
+  // The host's waitlist and reminder choices. Left out = undefined: a new event gets the defaults (waitlist on, 1 hour
+  // before), and an edit keeps what was saved.
+  let waitlistEnabled;
+  if (b.waitlistEnabled !== undefined) {
+    if (typeof b.waitlistEnabled !== 'boolean') errors.waitlistEnabled = 'Choose whether to use a waitlist.';
+    else waitlistEnabled = b.waitlistEnabled;
+  }
+  let reminders;
+  if (b.reminders !== undefined) {
+    if (!REMINDER_CHOICES.includes(b.reminders)) errors.reminders = 'Choose when reminders go out.';
+    else reminders = b.reminders;
+  }
+
   const visibility = b.visibility;
   if (!VISIBILITIES.includes(visibility)) errors.visibility = 'Choose public or invite-only.';
 
@@ -176,10 +190,12 @@ function validateEvent(body, now = new Date()) {
       latitude,
       longitude,
       capacity,
+      waitlistEnabled,
+      reminders,
       visibility,
       invites,
     },
   };
 }
 
-module.exports = { validateEvent, startIsPast, normalizeInvite, BOUNDS };
+module.exports = { validateEvent, startIsPast, normalizeInvite, BOUNDS, REMINDER_CHOICES };

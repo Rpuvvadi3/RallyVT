@@ -1,4 +1,4 @@
-import { endTime, startOfDay, startTime, walkMinutes, type Coords } from './format';
+import { endTime, spotsLeft, startOfDay, startTime, walkMinutes, type Coords } from './format';
 import type { RallyEvent } from './types';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -99,7 +99,7 @@ export function applyFilters(events: RallyEvent[], f: EventFilters, origin: Coor
   return events.filter((e) => {
     if (!matchesWhen(e, f, now)) return false;
     if (f.maxWalk != null && walkMinutes(e, origin) > f.maxWalk) return false;
-    if (f.openSpots && e.capacity != null && e.goingCount >= e.capacity) return false;
+    if (f.openSpots && spotsLeft(e) === 0) return false;
     if (f.size !== 'any' && sizeOf(e) !== f.size) return false;
     return true;
   });

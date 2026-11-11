@@ -5,6 +5,7 @@ import {
   BRING_OPTIONS,
   CANCEL_OPTIONS,
   CATEGORIES,
+  REMINDER_OPTIONS,
   RSVP_OPTIONS,
   initialForm,
   isValidInvite,
@@ -37,6 +38,8 @@ export function serializeForm(form: FormState): Record<string, unknown> {
     locationDetails: form.locationDetails,
     unlimited: form.unlimited,
     capacityText: form.capacityText,
+    waitlist: form.waitlist,
+    reminders: form.reminders,
     visibility: form.visibility,
     invites: form.invites,
     description: form.description,
@@ -80,6 +83,8 @@ export function restoreForm(data: unknown, now: Date = new Date()): { form: Form
   next.description = str(data.description, 1000) ?? '';
   next.unlimited = data.unlimited === true;
   next.capacityText = (str(data.capacityText, 3) ?? '24').replace(/[^0-9]/g, '') || '24';
+  next.waitlist = data.waitlist !== false; // drafts from before this setting existed get the default (on)
+  next.reminders = REMINDER_OPTIONS.some((option) => option.key === data.reminders) ? (data.reminders as FormState['reminders']) : '1h';
   next.visibility = data.visibility === 'invite_only' ? 'invite_only' : 'public';
   next.invites = Array.isArray(data.invites)
     ? [...new Set(data.invites.filter((item): item is string => typeof item === 'string').map(normalizeInvite).filter(isValidInvite))].slice(0, 50)
