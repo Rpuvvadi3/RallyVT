@@ -25,6 +25,7 @@ They load real data from the server (`GET /events` and friends, below). These ar
 |---|---|
 | `POST /events` (routes.js) | Create an event (Create Event screen) |
 | `GET /events` (browse-routes.js) | Everything the user can see: upcoming public events, plus anything they host, are going to, saved, or were invited to (past included, for History) |
+| `GET /events/recommended` (recommend-routes.js) | The "For You" row: up to 10 upcoming public rallies, best first, each with a reason (`{ recommendations: [{ event, reason: { type, text } }] }`). Optional `?lat=&lng=` (the user's location) adds a bonus for nearby rallies. Empty list = not enough to go on, hide the row. Scoring rules and weights are in `recommend.js`. |
 | `GET /events/:id` | One event (invite-only ones only for the host, invitees, and people going) |
 | `GET /events/:id/attendees` | Who's going |
 | `POST /events/:id/rsvp` / `DELETE` | Join / cancel. Server checks: not your own event, not cancelled/ended, invite required for invite-only, RSVP deadline, capacity (row lock so two people can't take the last spot). Can't cancel after the event ended (attendance history). |

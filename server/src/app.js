@@ -5,6 +5,7 @@ const authRoutes = require('./auth/routes');
 const profileRoutes = require('./profiles/routes');
 const eventRoutes = require('./events/routes');
 const eventBrowseRoutes = require('./events/browse-routes');
+const eventRecommendRoutes = require('./events/recommend-routes');
 const userRoutes = require('./users/routes');
 const friendRoutes = require('./friends/routes');
 const placesRoutes = require('./places/routes');
@@ -23,6 +24,7 @@ app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 app.use('/auth', authRoutes);
 app.use('/profiles', profileRoutes);
 app.use('/events', eventRoutes); // POST /events (create)
+app.use('/events', eventRecommendRoutes); // GET /events/recommended (must come before the browse routes' /:id)
 app.use('/events', eventBrowseRoutes); // reading, RSVPs, waitlists, saves, invites
 app.use('/users', userRoutes); // people search and other people's profiles
 app.use('/friends', friendRoutes); // friend requests, friends list, friend notifications

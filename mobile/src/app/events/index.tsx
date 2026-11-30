@@ -15,6 +15,7 @@ import {
 import { BottomNav } from '@/components/events/bottom-nav';
 import { cardSearchFields, EventCard } from '@/components/events/event-card';
 import { FilterSheet } from '@/components/events/filter-sheet';
+import { ForYouRow } from '@/components/events/for-you';
 import { IconButton } from '@/components/events/icon-button';
 import { LiveCard, LiveHeader, liveOrder, liveSearchFields } from '@/components/events/live-card';
 import { LiveDot } from '@/components/events/live-dot';
@@ -25,6 +26,7 @@ import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { useHostActions } from '@/lib/events/host-actions';
+import { useRecommendations } from '@/lib/events/recommendations';
 import { useNow } from '@/lib/events/use-now';
 import { activeFilterCount, applyFilters, DEFAULT_FILTERS, whenSummary, type EventFilters } from '@/lib/events/filters';
 import { CATEGORY_META, isLive, isPast, matchesQuery, milesBetween, startTime } from '@/lib/events/format';
@@ -41,6 +43,7 @@ const SORT_LABELS: Record<Sort, string> = { soonest: 'Starting soonest', closest
 export default function BrowseEventsScreen() {
   const { events, origin, originIsUser, status, refreshing, refresh } = useEvents();
   const { openCreate } = useHostActions();
+  const recommendations = useRecommendations();
   useRefreshOnFocus();
   const { width } = useWindowDimensions();
   const listRef = useRef<FlatList<RallyEvent>>(null);
@@ -168,6 +171,9 @@ export default function BrowseEventsScreen() {
           </ScrollView>
         </View>
       )}
+
+      {/* For You: only on the plain browse view, since a search or filter means they're looking for something specific */}
+      {category === 'all' && query.trim() === '' && filterCount === 0 && <ForYouRow items={recommendations} />}
 
       {/* Section header */}
       <View style={styles.sectionHeader}>
