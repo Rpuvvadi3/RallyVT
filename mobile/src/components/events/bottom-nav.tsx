@@ -53,8 +53,6 @@ export function BottomNav({ active }: { active: Tab }) {
         badge={unreadTotal}
         onPress={() => router.replace('/events/messages')}
       />
-      {/* Groups (teams and clubs) live in their own section with a back arrow, so this opens on top instead of replacing */}
-      <NavItem icon="groups" label="Groups" onPress={() => router.push('/groups')} />
     </View>
   );
 }

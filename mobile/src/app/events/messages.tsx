@@ -98,6 +98,14 @@ export default function MessagesScreen() {
           contentContainerStyle={rows.length === 0 ? styles.flexGrow : { paddingBottom: 8 }}
           ListHeaderComponent={
             <View style={styles.listHeader}>
+              {/* Groups (teams and clubs) live in their own section with a back arrow, so this opens on top instead of replacing */}
+              <Pressable
+                style={({ pressed }) => [styles.groupsButton, pressed && { opacity: 0.85 }]}
+                onPress={() => router.push('/groups')}
+                accessibilityRole="button">
+                <MaterialIcons name="groups" size={18} color={rally.primary} />
+                <Text style={styles.groupsButtonText}>Groups</Text>
+              </Pressable>
               <Pressable
                 style={({ pressed }) => [styles.newButton, pressed && { opacity: 0.85 }]}
                 onPress={() => router.push('/events/new-message')}
@@ -224,7 +232,17 @@ function ChatRow({ chat, myId }: { chat: ChatSummary; myId: string | null }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: rally.surface },
   flexGrow: { flexGrow: 1 },
-  listHeader: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: GUTTER, paddingVertical: 10 },
+  listHeader: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: GUTTER, paddingVertical: 10 },
+  groupsButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: rally.primaryFixed,
+  },
+  groupsButtonText: { ...type.labelMd, color: rally.primary },
   newButton: {
     flexDirection: 'row',
     alignItems: 'center',
