@@ -66,8 +66,68 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', express.json({ limit: '4kb' }), async (req, res) => {
+// POST /groups/:id/events { eventIds: [..up to 52..] }: links every date of a repeating event in ONE transaction (all or nothing),
+// with the same checks as linking one event: the caller must be an owner/admin of the group and the host of each event, each event
+// must be visible to them and not cancelled, and an event can belong to only one group. Safe to repeat: dates that are already linked
+// here are counted as duplicates. Answers 201 (something new was linked) or 200 { linked, duplicates, events }.
+const MAX_LINK_BATCH = 52;
+async function linkMany(req, res) {
+  const ids = req.body.eventIds;
+  if (ids.length === 0 || ids.length > MAX_LINK_BATCH || !ids.every((id) => typeof id === 'string' && UUID_RE.test(id)) || new Set(ids).size !== ids.length) {
+    return res.status(400).json({ error: `eventIds must be 1 to ${MAX_LINK_BATCH} different event ids.` });
+  }
+  let client;
+  try {
+    client = await db.connect();
+    await client.query('BEGIN');
+    const g = await client.query('SELECT id FROM groups WHERE id = $1 FOR SHARE', [req.params.id]);
+    if (!g.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Group not found.' });
+    }
+    const role = await roleIn(client, req.params.id, req.userId);
+    if (role === 'nonmember') {
+      await client.query('ROLLBACK');
+      return refuse(res, 403, 'not-a-member', 'Join this group first.');
+    }
+    if (!MANAGER_ROLES.includes(role)) {
+      await client.query('ROLLBACK');
+      return refuse(res, 403, 'not-a-manager', 'Only the group owner or an admin can add events to the group.');
+    }
+    const found = await client.query(`SELECT e.id, e.host_id, e.status FROM events e WHERE e.id = ANY($2::uuid[]) AND ${CAN_SEE} FOR SHARE OF e`, [req.userId, ids]);
+    if (found.rows.length !== ids.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Event not found.' });
+    }
+    if (found.rows.some((e) => e.host_id !== req.userId)) {
+      await client.query('ROLLBACK');
+      return refuse(res, 403, 'not-event-host', 'Only the host of an event can add it to a group.');
+    }
+    if (found.rows.some((e) => e.status !== 'active')) {
+      await client.query('ROLLBACK');
+      return refuse(res, 409, 'cancelled', "An event was cancelled, so it can't be added to a group.");
+    }
+    const ins = await client.query(
+      `INSERT INTO group_events (group_id, event_id, added_by) SELECT $1, e, $3 FROM unnest($2::uuid[]) AS e
+       ON CONFLICT (group_id, event_id) DO NOTHING RETURNING event_id`,
+      [req.params.id, ids, req.userId]
+    );
+    await client.query('COMMIT');
+    const { rows } = await db.query(`${EVENT_SELECT} WHERE e.id = ANY($2::uuid[]) ORDER BY e.starts_at, e.id`, [req.userId, ids]);
+    res.status(ins.rowCount > 0 ? 201 : 200).json({ linked: ins.rowCount, duplicates: ids.length - ins.rowCount, events: rows.map((r) => toEvent(r, req.userId)) });
+  } catch (err) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
+    // 23505 on UNIQUE (event_id): one of the events already belongs to a different group (nothing was linked)
+    if (err.code === '23505') return refuse(res, 409, 'event-in-other-group', 'One of these events already belongs to another group.');
+    sendError(res, err, 'POST /groups/:id/events (many)');
+  } finally {
+    if (client) client.release();
+  }
+}
+
+router.post('/', express.json({ limit: '8kb' }), async (req, res) => {
   if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Group not found.' });
+  if (req.body && Array.isArray(req.body.eventIds)) return linkMany(req, res);
   const eventId = req.body && req.body.eventId;
   if (typeof eventId !== 'string' || !UUID_RE.test(eventId)) return res.status(400).json({ error: 'eventId must be the id of an event.' });
   let client;

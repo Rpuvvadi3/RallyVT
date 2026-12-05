@@ -29,6 +29,10 @@ export type RallyEvent = {
   description: string | null;
   category: EventCategory;
   tags: string[];
+  seriesId: string | null; // set when this is one date of a repeating event
+  seriesIndex: number | null; // which date of that series it is (0 = the first)
+  seriesFrequency: 'daily' | 'weekly' | 'monthly' | null; // how the series repeats (null for an ordinary event)
+  bringItems: string[]; // Recommended to Bring, as the host typed them (older events: read from their bring- tags by the server)
   coverImageUrl: string | null;
   startsAt: string; // ISO timestamp
   endsAt: string | null;

@@ -4,6 +4,7 @@
 import type { ReminderChoice } from '@/lib/events/types';
 
 import type { Landmark } from './landmarks';
+import { expandOccurrences, formatIsoDate, validateRecurrence, type RecurrenceEnd, type RecurrenceFrequency, type RecurrenceRule } from './recurrence';
 
 export const TITLE_MAX = 60;
 export const DESCRIPTION_MAX = 1000;
@@ -37,7 +38,9 @@ export const CATEGORIES: CategoryOption[] = [
   { key: 'arts', label: 'Arts', category: 'arts', tags: [] },
 ];
 
-// ---- Recommended to bring: saved as tags like "bring-water-bottle" (events.tags text[]; no schema change) ----
+// ---- Recommended to bring: the suggested items below plus anything typed under "Other". Saved with the event as `bringItems`
+// (events.bring_items text[], exactly as typed). Events made before that column kept the suggested items as tags like
+// "bring-water-bottle"; the server still reads those, and editing such an event moves them into the list. ----
 export interface BringOption {
   key: string;
   label: string;
@@ -50,6 +53,80 @@ export const BRING_OPTIONS: BringOption[] = [
   { key: 'laptop-charger', label: 'Laptop / Charger' },
   { key: 'lawn-blanket', label: 'Lawn Blanket' },
 ];
+
+// "Other": items the organizer types ("Yoga Mat", "Snacks"). They keep their exact text; they are NOT encoded as tags.
+// Up to BRING_MAX items in all (suggested + custom), each up to BRING_ITEM_MAX characters.
+export const BRING_MAX = 10;
+export const BRING_ITEM_MAX = 30;
+
+// What the host typed, cleaned up: control characters removed, runs of spaces squeezed, trimmed, and cut to BRING_ITEM_MAX
+export function cleanBringItem(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, BRING_ITEM_MAX).trim();
+}
+
+// How a custom item is SHOWN: first letter capitalized ("yoga mat" -> "Yoga mat"). The stored text is never changed.
+export function bringLabel(item: string): string {
+  const [first, ...rest] = Array.from(item);
+  return first ? first.toUpperCase() + rest.join('') : item;
+}
+
+// Two items are the same if they only differ in capitals, spacing or punctuation ("Yoga Mat", "yoga  mat", "Yoga-mat")
+export function bringKey(item: string): string {
+  const letters = item.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  return letters || item.trim().toLowerCase(); // an item with no letters or digits (an emoji) is compared as typed
+}
+
+export type AddBringResult =
+  | { kind: 'added'; custom: string[]; bring: string[] } // a new custom chip
+  | { kind: 'selected'; custom: string[]; bring: string[] } // matched a suggested item, which is now selected instead
+  | { kind: 'error'; message: string };
+
+// Adds what the host typed. A repeat (ignoring capitals/spacing/punctuation) is refused, and so is an 11th item.
+// Typing the name of a suggested item ("water bottle") just selects that suggestion, so there is never a custom twin of it.
+export function addBringItem(current: { bring: string[]; custom: string[] }, raw: string): AddBringResult {
+  const item = cleanBringItem(raw);
+  if (!item) return { kind: 'error', message: 'Type an item first.' };
+  const key = bringKey(item);
+  const preset = BRING_OPTIONS.find((option) => bringKey(option.label) === key);
+  if (preset ? current.bring.includes(preset.key) : current.custom.some((existing) => bringKey(existing) === key)) {
+    return { kind: 'error', message: `"${preset?.label ?? item}" is already on the list.` };
+  }
+  if (current.bring.length + current.custom.length >= BRING_MAX) {
+    return { kind: 'error', message: `You can list up to ${BRING_MAX} items.` };
+  }
+  if (preset) return { kind: 'selected', custom: current.custom, bring: [...current.bring, preset.key] };
+  return { kind: 'added', custom: [...current.custom, item], bring: current.bring };
+}
+
+// The list that is saved with the event: the selected suggestions (by their names), then the custom items
+export function bringItemsOf(form: Pick<FormState, 'bring' | 'bringCustom'>): string[] {
+  const suggested = form.bring.map((key) => BRING_OPTIONS.find((option) => option.key === key)?.label).filter((label): label is string => !!label);
+  return [...suggested, ...form.bringCustom];
+}
+
+// The other direction (editing an event): a saved list -> which suggestions are selected, and which items are custom.
+// Items are matched to suggestions by name (ignoring capitals/spacing/punctuation); repeats and over-long text are tidied.
+export function splitBringItems(items: unknown): { bring: string[]; custom: string[] } {
+  const bring: string[] = [];
+  const custom: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of Array.isArray(items) ? items : []) {
+    if (typeof entry !== 'string') continue;
+    const item = cleanBringItem(entry);
+    const key = item ? bringKey(item) : '';
+    if (!item || seen.has(key) || bring.length + custom.length >= BRING_MAX) continue;
+    seen.add(key);
+    const preset = BRING_OPTIONS.find((option) => bringKey(option.label) === key);
+    if (preset) bring.push(preset.key);
+    else custom.push(item);
+  }
+  return { bring, custom };
+}
+
+// Whether one more suggested item can be selected (the 10-item limit counts suggested and custom items together)
+export function canSelectBring(current: { bring: string[]; custom: string[] }): boolean {
+  return current.bring.length + current.custom.length < BRING_MAX;
+}
 
 // ---- Form state ----
 export type DateChip = 'today' | 'tomorrow' | 'custom';
@@ -145,7 +222,9 @@ export interface FormState {
   invites: string[];
   description: string;
   bring: string[]; // BringOption keys
+  bringCustom: string[]; // items typed under "Other", exactly as typed (not saved with the event yet: see buildPayload)
   liveNow: boolean; // "Happening Right Now": start = the moment of publishing
+  recurrence: RecurrenceRule | null; // null = does not repeat. Planned and previewed here; saving a repeating event is not built yet
   savedSchedule: Schedule | null;
   extraTags: string[]; // tags this form has no control for (kept as-is when editing an existing event)
   rsvpOption: RsvpOption;
@@ -154,7 +233,7 @@ export interface FormState {
   keptCancelDeadline: string | null;
 }
 
-export type FormErrors = Partial<Record<'title' | 'category' | 'startsAt' | 'endsAt' | 'location' | 'locationDetails' | 'capacity' | 'invites' | 'description' | 'rsvpDeadline' | 'cancelDeadline', string>>;
+export type FormErrors = Partial<Record<'title' | 'category' | 'startsAt' | 'endsAt' | 'location' | 'locationDetails' | 'capacity' | 'invites' | 'description' | 'bringItems' | 'recurrence' | 'rsvpDeadline' | 'cancelDeadline', string>>;
 
 // ---- Dates and times (all in the device's local timezone; see the plan's date/time limits) ----
 export function addDays(date: Date, days: number): Date {
@@ -171,6 +250,17 @@ export function isSameDay(a: Date, b: Date): boolean {
 
 function atMinutes(date: Date, minutes: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), Math.floor(minutes / 60), minutes % 60, 0, 0);
+}
+
+// When the event happens. An ordinary event: the date and times as read on THIS device's clock. A repeating event: its first date,
+// read in the repeat's own timezone (the same dates the server will create, see recurrence.ts).
+export function eventTimes(form: Pick<FormState, 'date' | 'startMin' | 'endMin' | 'recurrence'>, now: Date = new Date()) {
+  if (form.recurrence) {
+    const start = { year: form.date.getFullYear(), month: form.date.getMonth(), day: form.date.getDate(), startMin: form.startMin, endMin: form.endMin };
+    const first = expandOccurrences(start, form.recurrence, now).occurrences[0];
+    if (first) return { startsAt: first.startsAt, endsAt: first.endsAt, overnight: form.endMin <= form.startMin };
+  }
+  return resolveTimes(form.date, form.startMin, form.endMin);
 }
 
 // An end time at or before the start time on the clock means "the next day" (an overnight event)
@@ -233,7 +323,9 @@ export function initialForm(now: Date = new Date()): FormState {
     invites: [],
     description: '',
     bring: [],
+    bringCustom: [],
     liveNow: false,
+    recurrence: null,
     savedSchedule: null,
     extraTags: [],
     rsvpOption: 'default',
@@ -249,6 +341,7 @@ export interface EditableEvent {
   description: string | null;
   category: DbCategory;
   tags: string[];
+  bringItems?: string[];
   startsAt: string;
   endsAt: string | null;
   locationName: string;
@@ -273,8 +366,10 @@ export function formFromEvent(event: EditableEvent, now: Date = new Date()): For
     CATEGORIES.find((option) => option.category === event.category && option.tags.length > 0 && option.tags.every((tag) => event.tags.includes(tag))) ??
     CATEGORIES.find((option) => option.category === event.category && option.tags.length === 0);
   const used = new Set(category?.tags ?? []);
-  const bring = BRING_OPTIONS.filter((option) => event.tags.includes(`bring-${option.key}`)).map((option) => option.key);
-  bring.forEach((key) => used.add(`bring-${key}`));
+  // The saved list (the server also fills it from legacy bring- tags). If it is missing, read the suggested ones from the tags.
+  const savedBring =
+    event.bringItems ?? BRING_OPTIONS.filter((option) => event.tags.includes(`bring-${option.key}`)).map((option) => option.label);
+  const { bring, custom: bringCustom } = splitBringItems(savedBring);
   const today = startOfDay(now);
   const rsvpOption = matchPreset(event.startsAt, event.rsvpDeadline, RSVP_OPTIONS);
   const cancelOption = matchPreset(event.startsAt, event.cancelDeadline, CANCEL_OPTIONS);
@@ -295,7 +390,9 @@ export function formFromEvent(event: EditableEvent, now: Date = new Date()): For
     visibility: event.visibility,
     description: event.description ?? '',
     bring,
-    extraTags: event.tags.filter((tag) => !used.has(tag)),
+    bringCustom,
+    // bring- tags are now part of the bring list above (saving moves them into it), so they are not kept as extra tags
+    extraTags: event.tags.filter((tag) => !used.has(tag) && !tag.startsWith('bring-')),
     rsvpOption,
     cancelOption,
     keptRsvpDeadline: rsvpOption === 'keep' ? event.rsvpDeadline : null,
@@ -313,6 +410,7 @@ export function startLiveNow(form: FormState, now: Date): Partial<FormState> {
   const startMin = now.getHours() * 60 + now.getMinutes();
   return {
     liveNow: true,
+    recurrence: null, // a drop-in that starts the moment you publish does not repeat
     savedSchedule: form.savedSchedule ?? { dateChip: form.dateChip, date: form.date, startMin: form.startMin, endMin: form.endMin },
     dateChip: 'today',
     date: startOfDay(now),
@@ -353,6 +451,8 @@ export function isBlank(form: FormState): boolean {
     form.description.trim() === '' &&
     form.invites.length === 0 &&
     form.bring.length === 0 &&
+    form.bringCustom.length === 0 &&
+    form.recurrence === null &&
     !form.liveNow
   );
 }
@@ -403,7 +503,7 @@ export function validateForm(form: FormState, now: Date, options: { skipStartChe
 
   if (!form.categoryKey) errors.category = 'Pick a category.';
 
-  const { startsAt, endsAt } = resolveTimes(form.date, form.startMin, form.endMin);
+  const { startsAt, endsAt } = eventTimes(form, now);
   if (!options.skipStartCheck && !form.liveNow && startsAt.getTime() <= now.getTime()) {
     errors.startsAt = 'The start time must be in the future.';
   }
@@ -435,6 +535,17 @@ export function validateForm(form: FormState, now: Date, options: { skipStartChe
 
   if (form.description.trim().length > DESCRIPTION_MAX) errors.description = `Keep this under ${DESCRIPTION_MAX} characters.`;
 
+  // Repeat: the rule must make at least two real dates in the event's timezone (a separate, stricter check than the single start above)
+  if (form.recurrence) {
+    if (form.liveNow) {
+      errors.recurrence = "Repeating isn't available for Happening Right Now events.";
+    } else {
+      const start = { year: form.date.getFullYear(), month: form.date.getMonth(), day: form.date.getDate(), startMin: form.startMin, endMin: form.endMin };
+      const problem = validateRecurrence(start, form.recurrence, now);
+      if (problem) errors.recurrence = problem;
+    }
+  }
+
   return errors;
 }
 
@@ -445,6 +556,7 @@ export interface EventPayload {
   description: string | null;
   category: DbCategory;
   tags: string[];
+  bringItems: string[]; // Recommended to Bring: suggested + custom items, as typed (events.bring_items)
   startsAt: string;
   endsAt: string;
   rsvpDeadline: string | null;
@@ -458,6 +570,15 @@ export interface EventPayload {
   reminders: ReminderChoice;
   visibility: Visibility;
   invites: string[];
+  // Present only for a repeating event. The app sends the RULE and the first date and times, never a list of dates: the server
+  // works out every date itself (server/src/events/recurrence.js) and creates them all together.
+  recurrence?: {
+    frequency: RecurrenceFrequency;
+    weekdays: number[];
+    end: RecurrenceEnd;
+    timezone: string; // IANA name; the date and times below are read in it
+    start: { date: string; startMin: number; endMin: number };
+  };
 }
 
 // Only call this after validateForm() returned no errors
@@ -467,20 +588,26 @@ export function buildPayload(form: FormState, id: string): EventPayload {
   const capacity = parseCapacity(form);
   if (!category || !place || capacity === undefined) throw new Error('buildPayload called with an invalid form');
 
-  const { startsAt, endsAt } = resolveTimes(form.date, form.startMin, form.endMin);
+  const { startsAt, endsAt } = eventTimes(form);
   const { rsvpDeadline, cancelDeadline } = computeDeadlines(form, startsAt);
+  const recurrence = form.recurrence
+    ? {
+        frequency: form.recurrence.frequency,
+        weekdays: form.recurrence.frequency === 'weekly' ? [...form.recurrence.weekdays] : [],
+        end: { ...form.recurrence.end },
+        timezone: form.recurrence.timezone,
+        start: { date: formatIsoDate({ year: form.date.getFullYear(), month: form.date.getMonth(), day: form.date.getDate() }), startMin: form.startMin, endMin: form.endMin },
+      }
+    : undefined;
   return {
     id,
     title: form.title.trim(),
     description: form.description.trim() || null,
     category: category.category,
     tags: [
-      ...new Set([
-        ...category.tags,
-        ...BRING_OPTIONS.filter((option) => form.bring.includes(option.key)).map((option) => `bring-${option.key}`),
-        ...form.extraTags,
-      ]),
+      ...new Set([...category.tags, ...form.extraTags]),
     ].slice(0, 10),
+    bringItems: bringItemsOf(form),
     startsAt: startsAt.toISOString(),
     endsAt: endsAt.toISOString(),
     rsvpDeadline: rsvpDeadline ? rsvpDeadline.toISOString() : null,
@@ -494,6 +621,7 @@ export function buildPayload(form: FormState, id: string): EventPayload {
     reminders: form.reminders,
     visibility: form.visibility,
     invites: form.visibility === 'invite_only' ? form.invites : [],
+    ...(recurrence ? { recurrence } : {}),
   };
 }
 

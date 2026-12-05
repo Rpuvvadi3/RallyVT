@@ -1,4 +1,5 @@
 // Server-side checks for POST /events. The mobile form checks the same rules, but the server never trusts it.
+const { validateBringItems } = require('./bring');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CATEGORIES = ['sports', 'study', 'food', 'social', 'outdoors', 'arts', 'other'];
@@ -76,6 +77,10 @@ function validateEvent(body, now = new Date()) {
       tags = [...new Set(b.tags)];
     }
   }
+
+  // Recommended to Bring: left out = not provided (an edit keeps the saved list; a new event gets none)
+  const bring = validateBringItems(b.bringItems);
+  if (bring.error) errors.bringItems = bring.error;
 
   const startsAt = parseDate(b.startsAt);
   const endsAt = b.endsAt == null ? null : parseDate(b.endsAt);
@@ -180,6 +185,7 @@ function validateEvent(body, now = new Date()) {
       description,
       category: b.category,
       tags,
+      bringItems: bring.items,
       startsAt,
       endsAt,
       rsvpDeadline,

@@ -1,74 +1,47 @@
 import { API_URL } from '@/constants/colors';
-import { authHeaders } from '@/lib/api';
+import { apiJson, authHeaders } from '@/lib/api';
 
 import type { EventPayload } from './form';
+import { publishEvent, type PublishResult, type Transport } from './publish';
 
 const TIMEOUT_MS = 15000;
 
-export interface SavedEvent {
-  id: string;
-  title: string;
-  visibility: 'public' | 'invite_only';
-  starts_at: string;
-  location_name: string;
-}
+// The publish logic lives in publish.ts (so it can be tested without the app): for a repeating event it first checks that the server
+// supports repeats, then checks that the whole series was created. This file only supplies the real network connection.
 
-// What happened to the publish request. "unknown" means we never got an answer: the event MAY have been saved.
-export type PublishResult =
-  | { kind: 'created'; event: SavedEvent; invitedCount: number; replay: boolean }
-  | { kind: 'invalid'; message: string; fields: Record<string, string>; unknownInvites: string[] }
-  | { kind: 'unauthorized' }
-  | { kind: 'conflict' }
-  | { kind: 'unavailable'; message: string }
-  | { kind: 'failed' }
-  | { kind: 'unknown' };
+export type { PublishResult, SavedEvent, SavedSeries } from './publish';
 
-// Sends the event to the server. Retrying with the same payload.id is safe: the server returns the already-saved
-// event instead of creating a second one, so a timeout or lost response can simply be retried.
-export async function createEvent(payload: EventPayload): Promise<PublishResult> {
+// Sends one request to our server. Resolves with whatever the server answered, or null if there was no answer (offline, timeout).
+const transport: Transport = async ({ method, path, body, timeoutMs }) => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-  let status: number;
-  let body: any = null;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${API_URL}/events`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-      body: JSON.stringify(payload),
+    const response = await fetch(`${API_URL}${path}`, {
+      method,
+      headers: { ...(body !== undefined && { 'Content-Type': 'application/json' }), ...(method === 'POST' ? await authHeaders() : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
-    status = response.status;
+    let parsed: any = null;
     try {
-      body = await response.json();
+      parsed = await response.json();
     } catch {
-      body = null;
+      parsed = null;
     }
+    return { status: response.status, body: parsed };
   } catch {
-    // Network error, server down, or timeout: we cannot tell whether the server saved the event
-    return { kind: 'unknown' };
+    return null; // network error, server down, or timeout: we cannot tell what happened
   } finally {
     clearTimeout(timer);
   }
+};
 
-  if ((status === 200 || status === 201) && body?.event?.id) {
-    return { kind: 'created', event: body.event, invitedCount: body.invitedCount ?? 0, replay: status === 200 };
-  }
-  if (status === 200 || status === 201 || status === 502 || status === 504) return { kind: 'unknown' };
-  if (status === 400 || status === 422) {
-    return {
-      kind: 'invalid',
-      message: body?.error ?? 'Some fields need attention.',
-      fields: body?.fields ?? {},
-      unknownInvites: body?.unknownInvites ?? [],
-    };
-  }
-  if (status === 401) return { kind: 'unauthorized' };
-  if (status === 409) return { kind: 'conflict' };
-  if (status === 503) return { kind: 'unavailable', message: body?.error ?? 'The events database is not ready.' };
-  return { kind: 'failed' };
+// Sends the event to the server. Retrying with the same payload.id is safe: the server returns the already-saved
+// event instead of creating a second one, so a timeout or lost response can simply be retried.
+// expectedDates: how many dates the app's preview showed for a repeating event (checked against what the server created).
+export function createEvent(payload: EventPayload, options: { expectedDates?: number | null } = {}): Promise<PublishResult> {
+  return publishEvent(transport, payload, options);
 }
-
 // ---- Editing an existing event (PATCH /events/:id; server/src/events/browse-routes.js) ----
 
 export type UpdateResult =
@@ -108,4 +81,12 @@ export async function updateEvent(id: string, payload: EventPayload): Promise<Up
   if (status === 401) return { kind: 'unauthorized' };
   if (status === 403 || status === 404 || status === 409) return { kind: 'refused', message: body?.error ?? "This rally can't be edited." };
   return { kind: 'failed', message: body?.error ?? 'Something went wrong. Please try again.' };
+}
+
+// ---- Adding every date of a repeating event to a group ----
+
+// Links all the dates in one step (POST /groups/:id/events { eventIds }): all of them or none. Safe to repeat: dates that are already
+// linked are counted as duplicates. Errors are ApiErrors; describeLinkError (lib/groups/api.ts) turns them into plain sentences.
+export function linkGroupEvents(groupId: string, eventIds: string[]) {
+  return apiJson<{ linked: number; duplicates: number }>(`/groups/${groupId}/events`, { method: 'POST', body: { eventIds } });
 }

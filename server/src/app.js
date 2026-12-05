@@ -14,6 +14,7 @@ const groupRoutes = require('./groups/routes');
 const chatRoutes = require('./chat/routes');
 const dmRoutes = require('./dms/routes');
 const notificationRoutes = require('./notifications/routes');
+const capabilitiesRoutes = require('./capabilities');
 
 const app = express();
 
@@ -21,6 +22,7 @@ app.use(cors());
 app.use(express.json());
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
+app.use('/capabilities', capabilitiesRoutes); // what this server supports (the app checks before publishing a repeating event)
 app.use('/auth', authRoutes);
 app.use('/profiles', profileRoutes);
 app.use('/events', eventRoutes); // POST /events (create)

@@ -15,6 +15,7 @@ import { useRefreshOnFocus } from '@/components/events/load-state';
 import { ProgressBar } from '@/components/events/progress-bar';
 import { TopBar } from '@/components/events/top-bar';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
+import { bringLabel } from '@/features/create-event/form';
 import { useEvent, useEvents } from '@/lib/events/events-store';
 import {
   cancelDeadline,
@@ -37,9 +38,12 @@ import {
 import { openDirections, shareEvent } from '@/lib/events/links';
 import { useHostActions } from '@/lib/events/host-actions';
 import { isMine } from '@/lib/events/is-mine';
+import { repeatLabel, upcomingDates } from '@/lib/events/series';
 import type { RallyEvent } from '@/lib/events/types';
 import { useNow } from '@/lib/events/use-now';
 import { waitlistState } from '@/lib/events/waitlist';
+
+const DATES_SHOWN = 6; // dates listed before "Show all"
 
 function goBack() {
   if (router.canGoBack()) router.back();
@@ -91,7 +95,8 @@ export default function EventDetailsScreen() {
 
 function EventDetails({ event }: { event: RallyEvent }) {
   const insets = useSafeAreaInsets();
-  const { join, cancel, joinWaitlist, leaveWaitlist, claimSpot, toggleSave, acceptInvite, declineInvite, deleteEvent, showToast, origin, originIsUser } = useEvents();
+  const { events, join, cancel, joinWaitlist, leaveWaitlist, claimSpot, toggleSave, acceptInvite, declineInvite, deleteEvent, showToast, origin, originIsUser } = useEvents();
+  const [showAllDates, setShowAllDates] = useState(false);
   const { openEdit } = useHostActions();
   const now = useNow(10_000); // keeps the reserved-spot countdown moving
   const line = waitlistState(event, now);
@@ -110,6 +115,13 @@ function EventDetails({ event }: { event: RallyEvent }) {
   const ended = isPast(event) || cancelled;
   const left = spotsLeft(event);
   const going = event.isGoing;
+  // A repeating event: every date that hasn't finished (cancelled ones included, marked), each its own event with its own sign-ups
+  const repeats = repeatLabel(event.seriesFrequency);
+  const dates = upcomingDates(events, event.seriesId, (e) => isPast(e, now));
+  const shownDates = showAllDates ? dates : dates.slice(0, DATES_SHOWN);
+  // Hashtags exclude the old "bring-..." tags: those items are shown in the Recommended to Bring card instead
+  const shownTags = event.tags.filter((t) => !t.startsWith('bring-'));
+  const bringItems = event.bringItems ?? [];
   const full = left === 0 && !going;
   const closed = rsvpClosed(event) && !going;
   const deadline = event.rsvpDeadline ?? event.startsAt;
@@ -367,19 +379,81 @@ function EventDetails({ event }: { event: RallyEvent }) {
           )}
 
           {/* About */}
-          {(event.description || event.tags.length > 0) && (
+          {(event.description || shownTags.length > 0) && (
             <View style={styles.card}>
               <Text style={styles.titleText}>About this Rally</Text>
               {event.description && <Text style={[styles.bodyMuted, { lineHeight: 22 }]}>{event.description}</Text>}
-              {event.tags.length > 0 && (
+              {shownTags.length > 0 && (
                 <View style={styles.tags}>
-                  {event.tags.map((t) => (
+                  {shownTags.map((t) => (
                     <Text key={t} style={styles.tag}>
                       #{t}
                     </Text>
                   ))}
                 </View>
               )}
+            </View>
+          )}
+
+          {/* Repeating event: all the upcoming dates, each one opens its own page */}
+          {repeats && (
+            <View style={styles.card}>
+              <View style={styles.inline}>
+                <MaterialIcons name="event-repeat" size={18} color={rally.secondary} />
+                <Text style={styles.titleText}>{repeats}</Text>
+              </View>
+              <Text style={styles.bodyMuted}>
+                {dates.length > 0
+                  ? `${dates.length} upcoming ${dates.length === 1 ? 'date' : 'dates'}. Each date has its own sign-ups, spots and waitlist.`
+                  : 'There are no more upcoming dates.'}
+                {hosting ? ' You can edit or cancel one date at a time.' : ''}
+              </Text>
+              {shownDates.map((d) => {
+                const here = d.id === event.id;
+                const left = spotsLeft(d);
+                const note = d.status === 'cancelled' ? 'Cancelled' : d.isHost ? "You're hosting" : d.isGoing ? "You're going" : left === 0 ? 'Full' : left != null ? `${left} ${left === 1 ? 'spot' : 'spots'} left` : `${d.goingCount} going`;
+                return (
+                  <Pressable
+                    key={d.id}
+                    disabled={here}
+                    onPress={() => router.push({ pathname: '/events/[id]', params: { id: d.id } })}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${dayLabel(d.startsAt)}, ${timeRange(d)}. ${here ? 'This date' : note}`}
+                    accessibilityHint={here ? undefined : 'Opens this date'}
+                    style={[styles.dateRow, here && styles.dateRowHere, d.status === 'cancelled' && styles.dateRowCancelled]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.dateRowTitle, d.status === 'cancelled' && styles.dateRowStrike]}>{dayLabel(d.startsAt)}</Text>
+                      <Text style={styles.dateRowMeta}>{timeRange(d)}</Text>
+                    </View>
+                    <Text style={[styles.dateRowNote, d.status === 'cancelled' && { color: rally.error }]}>{here ? 'This date' : note}</Text>
+                    {!here && <MaterialIcons name="chevron-right" size={18} color={rally.onSurfaceVariant} />}
+                  </Pressable>
+                );
+              })}
+              {dates.length > DATES_SHOWN && (
+                <Pressable onPress={() => setShowAllDates((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: showAllDates }} style={styles.inline}>
+                  <Text style={styles.datesMore}>{showAllDates ? 'Show fewer dates' : `Show all ${dates.length} dates`}</Text>
+                  <MaterialIcons name={showAllDates ? 'expand-less' : 'expand-more'} size={18} color={rally.primary} />
+                </Pressable>
+              )}
+            </View>
+          )}
+
+          {/* Recommended to Bring: what the host listed (suggested items and their own) */}
+          {bringItems.length > 0 && (
+            <View style={styles.card} accessibilityLabel={`Recommended to bring: ${bringItems.map(bringLabel).join(', ')}`}>
+              <View style={styles.inline}>
+                <MaterialIcons name="backpack" size={18} color={rally.secondary} />
+                <Text style={styles.titleText}>Recommended to Bring</Text>
+              </View>
+              <View style={styles.bringList}>
+                {bringItems.map((item) => (
+                  <View key={item} style={styles.bringChip}>
+                    <MaterialIcons name="check-circle" size={14} color={rally.secondary} />
+                    <Text style={styles.bringChipText}>{bringLabel(item)}</Text>
+                  </View>
+                ))}
+              </View>
             </View>
           )}
 
@@ -722,6 +796,26 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: rally.surfaceContainerLow,
   },
+  dateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: rally.surfaceContainerLow },
+  dateRowHere: { backgroundColor: rally.primaryFixed },
+  dateRowCancelled: { opacity: 0.7 },
+  dateRowTitle: { ...type.titleMd, color: rally.onSurface },
+  dateRowStrike: { textDecorationLine: 'line-through' },
+  dateRowMeta: { ...type.labelMd, color: rally.onSurfaceVariant },
+  dateRowNote: { ...type.labelMd, fontFamily: fonts.semiBold, color: rally.secondary },
+  datesMore: { ...type.labelMd, color: rally.primary },
+  bringList: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  bringChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: rally.surfaceContainer,
+  },
+  bringChipText: { ...type.labelMd, color: rally.onSurface, flexShrink: 1 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 4 },
   tag: {
     ...type.labelSm,

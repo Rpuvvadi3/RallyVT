@@ -2,8 +2,35 @@ const express = require('express');
 const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { validateEvent, startIsPast } = require('./validate');
+const { EVENT_COLUMNS } = require('./columns');
+const { parseRecurrence } = require('./recurrence');
+const { createSeries } = require('./series');
 
 const router = express.Router();
+
+// Invite-only events: every invitee must be an existing user, and someone besides the host must be invited.
+// Answers { ids } or { refusal: { status, body } }. (Used when publishing a repeating event; the same rules apply to every date.)
+async function inviteesFor(client, value, hostId) {
+  if (value.visibility !== 'invite_only') return { ids: [] };
+  const found = await client.query('SELECT id, email FROM users WHERE lower(email) = ANY($1::text[])', [value.invites]);
+  const foundEmails = new Set(found.rows.map((row) => row.email.toLowerCase()));
+  const unknown = value.invites.filter((email) => !foundEmails.has(email));
+  if (unknown.length > 0) {
+    return {
+      refusal: {
+        status: 422,
+        body: { error: 'Some invitees do not have Rally VT accounts.', fields: { invites: 'Some invitees do not have Rally VT accounts.' }, unknownInvites: unknown },
+      },
+    };
+  }
+  const ids = found.rows.map((row) => row.id).filter((id) => id !== hostId);
+  if (ids.length === 0) {
+    return {
+      refusal: { status: 422, body: { error: 'Invite at least one person besides yourself.', fields: { invites: 'Invite at least one person besides yourself.' } } },
+    };
+  }
+  return { ids };
+}
 
 // The signed-in user (from the login token, see auth/tokens.js) is the host
 function asHost(req, res, next) {
@@ -11,9 +38,6 @@ function asHost(req, res, next) {
   next();
 }
 
-// Columns sent back to the app (skips the generated PostGIS "location" column)
-const EVENT_COLUMNS = `id, host_id, title, description, category, tags, starts_at, ends_at, rsvp_deadline, cancel_deadline,
-  location_name, location_details, latitude, longitude, capacity, waitlist_enabled, reminders, visibility, status, created_at`;
 
 // Finds an event that was already saved under this id (a retry of an earlier request)
 async function findExisting(client, id) {
@@ -43,11 +67,20 @@ async function replayOrConflict(client, res, existing, hostId) {
 // The client sends its own event id and reuses it on retries, so a lost response can be retried safely.
 router.post('/', requireAuth, asHost, express.json({ limit: '32kb' }), async (req, res) => {
   const { errors, value } = validateEvent(req.body);
+  // A `recurrence` makes this a repeating event: a series of real events, created together (see series.js).
+  // null or left out = an ordinary single event, handled exactly as before.
+  let repeat = null;
+  if (req.body && typeof req.body === 'object' && req.body.recurrence != null) {
+    const parsed = parseRecurrence(req.body.recurrence);
+    if (parsed.error) errors.recurrence = parsed.error;
+    else repeat = parsed;
+  }
   if (Object.keys(errors).length > 0) {
     return res.status(400).json({ error: 'Please fix the highlighted fields.', fields: errors });
   }
 
   const hostId = req.hostUserId;
+  if (repeat) return createSeries(res, hostId, value, repeat, (client) => inviteesFor(client, value, hostId));
   let client;
   try {
     client = await db.connect();
@@ -99,15 +132,15 @@ router.post('/', requireAuth, asHost, express.json({ limit: '32kb' }), async (re
     const inserted = await client.query(
       `INSERT INTO events (id, host_id, title, description, category, tags, starts_at, ends_at,
                            location_name, location_details, latitude, longitude, capacity, visibility, rsvp_deadline, cancel_deadline,
-                           waitlist_enabled, reminders)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+                           waitlist_enabled, reminders, bring_items)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
        ON CONFLICT (id) DO NOTHING
        RETURNING ${EVENT_COLUMNS}`,
       [
         value.id, hostId, value.title, value.description, value.category, value.tags,
         value.startsAt, value.endsAt, value.locationName, value.locationDetails,
         value.latitude, value.longitude, value.capacity, value.visibility, value.rsvpDeadline, value.cancelDeadline,
-        value.waitlistEnabled ?? true, value.reminders ?? '1h',
+        value.waitlistEnabled ?? true, value.reminders ?? '1h', value.bringItems ?? [],
       ]
     );
 

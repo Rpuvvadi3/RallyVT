@@ -27,6 +27,7 @@ import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { useHostActions } from '@/lib/events/host-actions';
 import { useRecommendations } from '@/lib/events/recommendations';
+import { collapseForFeed } from '@/lib/events/series';
 import { useNow } from '@/lib/events/use-now';
 import { activeFilterCount, applyFilters, DEFAULT_FILTERS, whenSummary, type EventFilters } from '@/lib/events/filters';
 import { CATEGORY_META, isLive, isPast, matchesQuery, milesBetween, startTime } from '@/lib/events/format';
@@ -72,10 +73,11 @@ export default function BrowseEventsScreen() {
     const inCategory = applyFilters(upcoming, f, origin).filter(
       (e) => category === 'all' || category === 'live' || e.category === category,
     );
-    const live = f.hideLive ? [] : inCategory.filter((e) => isLive(e, now) && matchesQuery(query, liveSearchFields(e)));
-    const rest =
-      category === 'live' ? [] : inCategory.filter((e) => !isLive(e, now) && matchesQuery(query, cardSearchFields(e)));
-    return { live, rest };
+    // Filters and search decide which DATES qualify; only then does a repeating event shrink to one card (the first qualifying date),
+    // so "Tomorrow", or a search for a friend going to one date, finds the right date of a series
+    const searched = inCategory.filter((e) => matchesQuery(query, isLive(e, now) ? liveSearchFields(e) : cardSearchFields(e)));
+    const { live, rest } = collapseForFeed(searched, { hideLive: f.hideLive, isLive: (e) => isLive(e, now) });
+    return { live, rest: category === 'live' ? [] : rest };
   }
 
   const { live: liveUnsorted, rest } = matching(filters);

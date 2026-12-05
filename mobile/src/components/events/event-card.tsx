@@ -12,6 +12,7 @@ import {
   dayLabel,
   hostSubtitle,
   isLive,
+  isPast,
   rsvpClosed,
   shortName,
   spotsLeft,
@@ -19,6 +20,7 @@ import {
 } from '@/lib/events/format';
 import { shareEvent } from '@/lib/events/links';
 import { isMine } from '@/lib/events/is-mine';
+import { moreDatesCount, repeatLabel } from '@/lib/events/series';
 import type { RallyEvent } from '@/lib/events/types';
 import { useWaitlistAction } from '@/lib/events/waitlist';
 
@@ -45,7 +47,10 @@ export function cardSearchFields(e: RallyEvent) {
 
 // Feed card on the browse screen: cover photo, host, friends going, capacity, RSVP toggle
 export function EventCard({ event }: { event: RallyEvent }) {
-  const { join, cancel } = useEvents();
+  const { join, cancel, events } = useEvents();
+  // A repeating event is one card (its next date): say how it repeats, and how many more dates there are to see on its page
+  const repeats = repeatLabel(event.seriesFrequency);
+  const moreDates = moreDatesCount(events, event, (e) => isPast(e));
   const meta = CATEGORY_META[event.category];
   const live = isLive(event);
   const left = spotsLeft(event);
@@ -121,6 +126,15 @@ export function EventCard({ event }: { event: RallyEvent }) {
             </Text>
             <MaterialIcons name="verified" size={15} color={rally.primary} accessibilityLabel="Verified VT student" />
           </View>
+          {repeats && (
+            <View style={styles.repeatRow} accessibilityLabel={`${repeats}${moreDates > 0 ? `, ${moreDates} more ${moreDates === 1 ? 'date' : 'dates'}` : ''}`}>
+              <MaterialIcons name="event-repeat" size={15} color={rally.secondary} />
+              <Text style={styles.repeatText}>
+                {repeats}
+                {moreDates > 0 ? ` · ${moreDates} more ${moreDates === 1 ? 'date' : 'dates'}` : ''}
+              </Text>
+            </View>
+          )}
         </View>
 
         {event.description && (
@@ -336,6 +350,8 @@ const styles = StyleSheet.create({
   body: { padding: 12, gap: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
   title: { ...type.headlineSm, color: rally.onSurface, flex: 1 },
+  repeatRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  repeatText: { ...type.labelMd, color: rally.secondary },
   hostRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4, marginTop: 2 },
   hostLabel: { ...type.labelMd, color: rally.onSurfaceVariant },
   hostName: { ...type.labelMd, color: rally.onSurface, flexShrink: 1 },

@@ -7,6 +7,7 @@ import { fonts, rally, shadow, type } from '@/constants/event-theme';
 import { useEvents } from '@/lib/events/events-store';
 import { CATEGORY_META, rsvpClosed, spotsLeft } from '@/lib/events/format';
 import { isMine } from '@/lib/events/is-mine';
+import { repeatLabel } from '@/lib/events/series';
 import type { RallyEvent } from '@/lib/events/types';
 import { useWaitlistAction } from '@/lib/events/waitlist';
 
@@ -47,6 +48,7 @@ export function LiveCard({ event, width }: { event: RallyEvent; width: number })
             <MaterialIcons name={CATEGORY_META[event.category].icon} size={14} color="#ff99b0" />
             <Text style={styles.location} numberOfLines={1}>
               {event.locationName}
+              {repeatLabel(event.seriesFrequency) ? ` · ${repeatLabel(event.seriesFrequency)}` : ''}
             </Text>
           </View>
           <View style={styles.thereChip}>
