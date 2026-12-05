@@ -16,18 +16,22 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Avatar } from '@/components/events/avatar';
-import { TopBar } from '@/components/events/top-bar';
-import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
-import { clock } from '@/lib/events/format';
+import { GroupBubble, type GroupBubbleItem } from '@/components/chat/group-bubble';
+import { Dialog, type DialogOptions } from '@/components/events/dialog';
+import { IconButton } from '@/components/events/icon-button';
+import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
 import {
   describeError,
+  FLAGGED_PROMPT,
   getGroup,
+  isFlaggedLanguage,
   listMessages,
   MESSAGE_MAX,
   newClientId,
   sendMessage,
+  TYPE_META,
   type ChatMessage,
+  type Group,
   type GroupFailure,
 } from '@/lib/groups/api';
 
@@ -35,25 +39,19 @@ const POLL_MS = 2000;
 const PAGE = 30;
 
 // A message I've typed that the server hasn't confirmed yet. It keeps its clientId, so a retry can never post it twice.
-type Pending = { clientId: string; body: string; status: 'sending' | 'failed'; error?: string; createdAt: string };
+// confirmed: the sender chose "Send anyway" after the language warning, so the server posts it instead of asking again.
+type Pending = { clientId: string; body: string; status: 'sending' | 'failed'; error?: string; createdAt: string; confirmed?: boolean };
 // loading | ready | no-access (left / not a member) | gone (group deleted) | error (couldn't load, or not set up)
 type Phase = 'loading' | 'ready' | 'no-access' | 'gone' | 'error';
-
-function dayHeading(iso: string) {
-  const d = new Date(iso);
-  const today = new Date();
-  const yesterday = new Date(today.getTime() - 86400000);
-  const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  if (same(d, today)) return 'Today';
-  if (same(d, yesterday)) return 'Yesterday';
-  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(d.getFullYear() !== today.getFullYear() && { year: 'numeric' }) });
-}
 
 // Group chat: latest messages on open, "Load earlier messages" for history, and a poll every ~2 seconds while the screen is focused
 export default function GroupChatScreen() {
   const { id, name: nameParam } = useLocalSearchParams<{ id: string; name?: string }>();
   const insets = useSafeAreaInsets();
   const [groupName, setGroupName] = useState(nameParam ?? 'Group chat');
+  const [groupInfo, setGroupInfo] = useState<Group | null>(null); // for the header's icon and member count
+  const [dialog, setDialog] = useState<(DialogOptions & { onConfirm: () => void; onCancel?: () => void }) | null>(null);
+  const inputRef = useRef<TextInput>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [failure, setFailure] = useState<GroupFailure | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -123,6 +121,7 @@ export default function GroupChatScreen() {
       const group = await getGroup(id);
       if (!mounted.current) return false;
       setGroupName(group.name);
+      setGroupInfo(group);
       if (!group.isMember) {
         setFailure({ message: 'Join this group to read and send messages.', setup: false, notFound: false, status: 403 });
         setPhaseBoth('no-access');
@@ -217,7 +216,7 @@ export default function GroupChatScreen() {
     delivering.current.add(p.clientId);
     setPending((list) => list.map((x) => (x.clientId === p.clientId ? { ...x, status: 'sending', error: undefined } : x)));
     try {
-      const result = await sendMessage(id, p.body, p.clientId);
+      const result = await sendMessage(id, p.body, p.clientId, p.confirmed);
       if (mounted.current) {
         stickToBottom.current = true;
         merge([result.message]);
@@ -225,6 +224,12 @@ export default function GroupChatScreen() {
       }
     } catch (err) {
       if (!mounted.current) return;
+      // The server held the message back and saved nothing: not a failed send. Drop the bubble and ask before it goes out.
+      if (isFlaggedLanguage(err)) {
+        setPending((list) => list.filter((x) => x.clientId !== p.clientId));
+        askAboutLanguage(p);
+        return;
+      }
       const f = describeError(err);
       // Network trouble means we can't know if it arrived, so keep it for a retry (same clientId, so no duplicate)
       setPending((list) => list.map((x) => (x.clientId === p.clientId ? { ...x, status: 'failed', error: f.status === 0 || f.status === undefined ? "Couldn't reach the server." : f.message } : x)));
@@ -232,6 +237,29 @@ export default function GroupChatScreen() {
     } finally {
       delivering.current.delete(p.clientId);
     }
+  }
+
+  // "Edit message" puts the original text back in the box (in front of anything typed since); "Send anyway" sends that same
+  // message (same clientId, so never twice) with the confirmation
+  function askAboutLanguage(p: Pending) {
+    setDialog({
+      title: 'Before you send',
+      message: FLAGGED_PROMPT,
+      icon: 'chat-bubble-outline',
+      confirmLabel: 'Send anyway',
+      cancelLabel: 'Edit message',
+      onConfirm: () => {
+        const again: Pending = { ...p, confirmed: true, status: 'sending', error: undefined, createdAt: new Date().toISOString() };
+        setPending((list) => [...list, again]);
+        stickToBottom.current = true;
+        deliver(again);
+      },
+      onCancel: () => {
+        const typedSince = textRef.current.trim();
+        setText(typedSince ? `${p.body}\n${textRef.current}` : p.body);
+        setTimeout(() => inputRef.current?.focus(), 100);
+      },
+    });
   }
 
   function submit() {
@@ -264,10 +292,68 @@ export default function GroupChatScreen() {
   const goBack = () => (router.canGoBack() ? router.back() : backToGroup());
   const canSend = phase === 'ready' && text.trim().length > 0;
 
-  return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <TopBar title={groupName} showLocation={false} onBack={goBack} />
+  // Confirmed messages and my unconfirmed ones as one list, so runs, dividers and times line up like the DM screen
+  const items: GroupBubbleItem[] = [
+    ...messages.map((m) => ({
+      key: String(m.seq),
+      senderKey: m.mine ? 'me' : m.sender.id,
+      mine: m.mine,
+      name: m.sender.name,
+      photoUrl: m.sender.photoUrl,
+      body: m.body,
+      createdAt: m.createdAt,
+    })),
+    ...pending.map((p) => ({
+      key: p.clientId,
+      senderKey: 'me',
+      mine: true,
+      name: '',
+      photoUrl: null,
+      body: p.body,
+      createdAt: p.createdAt,
+      state: p.status,
+      error: p.error,
+    })),
+  ];
+  const retryPending = (clientId: string) => {
+    const p = pending.find((x) => x.clientId === clientId);
+    if (p) deliver(p);
+  };
+  const askDiscard = (clientId: string) =>
+    setDialog({
+      title: 'Discard message?',
+      message: "This message wasn't sent. Remove it from the conversation?",
+      icon: 'delete-outline',
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep',
+      destructive: true,
+      onConfirm: () => setPending((l) => l.filter((x) => x.clientId !== clientId)),
+    });
+  const subtitle = groupInfo ? `${groupInfo.memberCount} ${groupInfo.memberCount === 1 ? 'member' : 'members'} • ${TYPE_META[groupInfo.type].label}` : 'Group chat';
 
+  return (
+    <View style={styles.screen}>
+      {/* Header: tap the name to see the group */}
+      <View style={[styles.header, { paddingTop: insets.top }]}>
+        <View style={styles.headerRow}>
+          <IconButton icon="arrow-back" label="Go back" onPress={goBack} size={24} style={styles.iconBtn} />
+          <Pressable style={styles.titleBox} onPress={backToGroup} accessibilityRole="button" accessibilityHint="Opens the group details">
+            <View style={styles.groupIcon}>
+              <MaterialIcons name={groupInfo ? TYPE_META[groupInfo.type].icon : 'groups'} size={22} color={rally.white} />
+            </View>
+            <View style={styles.titleText}>
+              <Text style={styles.title} numberOfLines={1}>
+                {groupName}
+              </Text>
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {subtitle}
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+      </View>
+
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
       {phase === 'loading' && (
         <View style={styles.center}>
           <ActivityIndicator color={rally.primaryContainer} />
@@ -326,42 +412,14 @@ export default function GroupChatScreen() {
               </View>
             )}
 
-            {messages.map((m, i) => {
-              const prev = messages[i - 1];
-              const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString();
-              const showSender = !m.mine && (newDay || prev.sender.id !== m.sender.id || prev.mine);
-              return (
-                <View key={m.seq}>
-                  {newDay && (
-                    <View style={styles.dayChip}>
-                      <Text style={styles.dayText}>{dayHeading(m.createdAt)}</Text>
-                    </View>
-                  )}
-                  <Bubble mine={m.mine} name={m.sender.name} photoUrl={m.sender.photoUrl} body={m.body} meta={clock(m.createdAt)} showSender={showSender} />
-                </View>
-              );
-            })}
-
-            {pending.map((p) => (
-              <View key={p.clientId}>
-                <Bubble mine body={p.body} name="" photoUrl={null} meta={p.status === 'sending' ? 'Sending…' : (p.error ?? 'Failed to send')} state={p.status} />
-                {p.status === 'failed' && (
-                  <View style={styles.failRow}>
-                    <Pressable onPress={() => deliver(p)} style={styles.retryBtn} accessibilityRole="button" accessibilityLabel="Retry sending message">
-                      <MaterialIcons name="refresh" size={15} color={rally.white} />
-                      <Text style={styles.retryText}>Retry</Text>
-                    </Pressable>
-                    <Pressable onPress={() => setPending((l) => l.filter((x) => x.clientId !== p.clientId))} hitSlop={8} accessibilityRole="button" accessibilityLabel="Discard message">
-                      <Text style={styles.discard}>Discard</Text>
-                    </Pressable>
-                  </View>
-                )}
-              </View>
+            {items.map((item, i) => (
+              <GroupBubble key={item.key} item={item} older={items[i - 1]} newer={items[i + 1]} onRetry={retryPending} onDiscard={askDiscard} />
             ))}
           </ScrollView>
 
           <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
             <TextInput
+              ref={inputRef}
               style={styles.input}
               value={text}
               onChangeText={setText}
@@ -378,52 +436,45 @@ export default function GroupChatScreen() {
                 }
               }}
             />
-            <Pressable style={[styles.send, !canSend && { opacity: 0.4 }]} onPress={submit} disabled={!canSend} accessibilityRole="button" accessibilityLabel="Send message">
+            <Pressable style={[styles.send, !canSend && styles.sendDisabled]} onPress={submit} disabled={!canSend} accessibilityRole="button" accessibilityLabel="Send message">
               <MaterialIcons name="send" size={20} color={rally.white} />
             </Pressable>
           </View>
           {text.length > MESSAGE_MAX - 100 && <Text style={styles.counter}>{text.length}/{MESSAGE_MAX}</Text>}
         </>
       )}
-    </KeyboardAvoidingView>
-  );
-}
+      </KeyboardAvoidingView>
 
-function Bubble({
-  mine,
-  name,
-  photoUrl,
-  body,
-  meta,
-  showSender = false,
-  state,
-}: {
-  mine: boolean;
-  name: string;
-  photoUrl: string | null;
-  body: string;
-  meta: string;
-  showSender?: boolean;
-  state?: 'sending' | 'failed';
-}) {
-  return (
-    <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs]}>
-      {!mine && <View style={{ width: 30 }}>{showSender && <Avatar name={name} photoUrl={photoUrl} size={30} />}</View>}
-      <View style={[styles.col, mine && { alignItems: 'flex-end' }]}>
-        {showSender && <Text style={styles.sender}>{name}</Text>}
-        <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs, state === 'sending' && { opacity: 0.6 }, state === 'failed' && styles.bubbleFailed]}>
-          <Text style={[styles.body, mine && state !== 'failed' && { color: rally.white }]} selectable>
-            {body}
-          </Text>
-        </View>
-        <Text style={[styles.meta, state === 'failed' && { color: rally.error }]}>{meta}</Text>
-      </View>
+      {dialog && (
+        <Dialog
+          {...dialog}
+          onClose={(ok) => {
+            setDialog(null);
+            if (ok) dialog.onConfirm();
+            else dialog.onCancel?.();
+          }}
+        />
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: rally.surface },
+  screen: { flex: 1, backgroundColor: rally.surfaceContainerLowest },
+  flex: { flex: 1 },
+  header: {
+    backgroundColor: rally.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: rally.surfaceContainerHigh,
+    zIndex: 10,
+  },
+  headerRow: { height: 60, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 },
+  iconBtn: { width: 40, height: 40 },
+  titleBox: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  groupIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: rally.primaryContainer },
+  titleText: { flex: 1, minWidth: 0 },
+  title: { ...type.headlineSm, color: rally.onSurface },
+  subtitle: { ...type.labelMd, color: rally.onSurfaceVariant },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: 28 },
   muted: { ...type.bodyMd, color: rally.onSurfaceVariant },
   primaryBtn: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 12, backgroundColor: rally.primaryContainer },
@@ -432,43 +483,34 @@ const styles = StyleSheet.create({
   linkText: { ...type.labelMd, color: rally.primary },
   offline: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: GUTTER, paddingVertical: 6, backgroundColor: rally.burntOrangeTint },
   offlineText: { ...type.labelMd, color: rally.secondary },
-  list: { paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 12, gap: 4, flexGrow: 1 },
-  earlier: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: rally.surfaceContainer, marginBottom: 8 },
+  list: { paddingVertical: 8, flexGrow: 1 }, // each bubble row carries its own side padding, like the DM list
+  earlier: { marginTop: 4, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: rally.surfaceContainer, marginBottom: 8 },
   earlierText: { ...type.labelMd, color: rally.primary },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 60 },
-  dayChip: { alignSelf: 'center', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10, backgroundColor: rally.surfaceContainer, marginVertical: 10 },
-  dayText: { ...type.labelSm, color: rally.onSurfaceVariant },
-  row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginTop: 4 },
-  rowMine: { justifyContent: 'flex-end' },
-  rowTheirs: { justifyContent: 'flex-start' },
-  col: { maxWidth: '78%', gap: 2 },
-  sender: { ...type.labelSm, color: rally.secondary, marginLeft: 4 },
-  bubble: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 },
-  bubbleMine: { backgroundColor: rally.primaryContainer, borderBottomRightRadius: 4, ...shadow.sm },
-  bubbleTheirs: { backgroundColor: rally.surfaceContainerLowest, borderBottomLeftRadius: 4, borderWidth: 1, borderColor: rally.cardBorder },
-  bubbleFailed: { backgroundColor: rally.errorContainer, borderWidth: 1, borderColor: rally.error },
-  body: { ...type.bodyMd, color: rally.onSurface },
-  meta: { ...type.labelSm, fontFamily: fonts.regular, color: rally.onSurfaceVariant, marginHorizontal: 4 },
-  failRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 14, marginTop: 4 },
-  retryBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: rally.secondary },
-  retryText: { ...type.labelMd, color: rally.white },
-  discard: { ...type.labelMd, color: rally.onSurfaceVariant, textDecorationLine: 'underline' },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: GUTTER, paddingTop: 10, backgroundColor: rally.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: rally.surfaceContainerHigh },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 8,
+    paddingHorizontal: GUTTER,
+    paddingTop: 8,
+    backgroundColor: rally.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: rally.surfaceContainerHigh,
+  },
   input: {
     flex: 1,
-    ...type.bodyMd,
-    color: rally.onSurface,
-    minHeight: 44,
+    minHeight: 42,
     maxHeight: 120,
     paddingHorizontal: 14,
     paddingTop: 11,
     paddingBottom: 11,
-    borderRadius: 22,
-    backgroundColor: rally.surfaceContainerLowest,
-    borderWidth: 1,
-    borderColor: rally.cardBorder,
-    outlineStyle: 'none',
-  } as object,
-  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: rally.primaryContainer, alignItems: 'center', justifyContent: 'center', ...shadow.sm },
+    borderRadius: 21,
+    backgroundColor: rally.surfaceContainerLow,
+    fontFamily: fonts.regular,
+    fontSize: 15,
+    color: rally.onSurface,
+  },
+  send: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: rally.primaryContainer },
+  sendDisabled: { opacity: 0.4 },
   counter: { ...type.labelSm, color: rally.onSurfaceVariant, textAlign: 'right', paddingHorizontal: GUTTER, paddingBottom: 4 },
 });

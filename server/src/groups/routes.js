@@ -14,6 +14,7 @@
 const express = require('express');
 const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
+const { checkMessage, FLAGGED_CODE, FLAGGED_MESSAGE } = require('../moderation');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -233,7 +234,8 @@ router.use('/:id/events', require('./event-routes')); // group events: GET/POST 
 //   GET  /groups/:id/messages?after=<seq>&limit=   -> { messages (oldest first), hasMore, lastSeq }   new messages since seq
 //   GET  /groups/:id/messages?before=<seq>&limit=  -> same shape; the page of history just older than seq
 //   GET  /groups/:id/messages?limit=               -> the latest page (open the chat)
-//   POST /groups/:id/messages { body, clientId }   -> 201 { message } | 200 { message, duplicate: true } if clientId was already sent
+//   POST /groups/:id/messages { body, clientId, confirmed? }   -> 201 { message } | 200 { message, duplicate: true } if clientId was already sent
+//        | 422 { code: 'flagged-language' } when the text may be hurtful: nothing is saved; resend with confirmed: true to send anyway
 const MSG_MAX = 1000;
 const MSG_SELECT = `
   SELECT m.id, m.seq::text AS seq, m.client_id, m.body, m.created_at, m.sender_id,
@@ -324,6 +326,15 @@ router.post('/:id/messages', express.json({ limit: '8kb' }), async (req, res) =>
     if (!m.rows[0]) {
       await client.query('ROLLBACK');
       return res.status(403).json(NOT_MEMBER);
+    }
+    // Language check (only members get this far). A flagged message is held back, NOT saved, until the sender confirms with
+    // `confirmed: true` (the app's "Send anyway"). A retry of a message that was already saved still returns the original.
+    if (b.confirmed !== true && checkMessage(text).flagged) {
+      const saved = await client.query('SELECT 1 FROM group_messages WHERE group_id = $1 AND sender_id = $2 AND client_id = $3', [req.params.id, req.userId, b.clientId]);
+      if (!saved.rows[0]) {
+        await client.query('ROLLBACK');
+        return res.status(422).json({ code: FLAGGED_CODE, error: FLAGGED_MESSAGE });
+      }
     }
     // The sender is always the logged-in user. A retry with the same clientId inserts nothing and returns the original.
     const ins = await client.query(
