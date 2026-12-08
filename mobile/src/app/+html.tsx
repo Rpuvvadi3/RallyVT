@@ -10,7 +10,9 @@ export default function Root({ children }: PropsWithChildren) {
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover" />
+        {/* maximum-scale=1 stops iPhone Safari zooming in when a text box is tapped (it does that for text under 16px and never
+            zooms back out, so every page after looks zoomed in). iPhones still allow pinch-to-zoom. */}
+        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, shrink-to-fit=no, viewport-fit=cover" />
         <title>Rally VT</title>
 
         {/* Home screen: iPhone reads the apple-* tags, Android reads manifest.json */}

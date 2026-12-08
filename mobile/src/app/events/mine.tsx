@@ -24,6 +24,8 @@ import type { RallyEvent } from '@/lib/events/types';
 
 type Tab = 'upcoming' | 'invites' | 'saved' | 'hosting';
 const TABS: Tab[] = ['upcoming', 'invites', 'saved', 'hosting'];
+// Narrower than this (small phones, big counts), the tab bar uses smaller text so the four tabs stay on one line
+const COMPACT_TABS_BELOW = 330;
 
 // My Events: what's coming up. Everything that's over lives on the History page.
 export default function MyEventsScreen() {
@@ -33,6 +35,7 @@ export default function MyEventsScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const [tab, setTab] = useState<Tab>(TABS.includes(params.tab as Tab) ? (params.tab as Tab) : 'upcoming');
   const [attendeesFor, setAttendeesFor] = useState<RallyEvent | null>(null);
+  const [compactTabs, setCompactTabs] = useState(false);
 
   const now = useNow();
   const notMine = events.filter((e) => !isMine(e) && !isPast(e, now));
@@ -82,11 +85,11 @@ export default function MyEventsScreen() {
           </View>
         </View>
 
-        <View style={styles.tabs}>
-          <TabButton label="Upcoming" count={schedule.length} active={tab === 'upcoming'} onPress={() => setTab('upcoming')} />
-          <TabButton label="Invites" count={invitations.length} highlight active={tab === 'invites'} onPress={() => setTab('invites')} />
-          <TabButton label="Saved" count={saved.length} active={tab === 'saved'} onPress={() => setTab('saved')} />
-          <TabButton label="Hosting" count={hosting.length} active={tab === 'hosting'} onPress={() => setTab('hosting')} />
+        <View style={styles.tabs} onLayout={(e) => setCompactTabs(e.nativeEvent.layout.width < COMPACT_TABS_BELOW)}>
+          <TabButton label="Upcoming" count={schedule.length} compact={compactTabs} active={tab === 'upcoming'} onPress={() => setTab('upcoming')} />
+          <TabButton label="Invites" count={invitations.length} compact={compactTabs} highlight active={tab === 'invites'} onPress={() => setTab('invites')} />
+          <TabButton label="Saved" count={saved.length} compact={compactTabs} active={tab === 'saved'} onPress={() => setTab('saved')} />
+          <TabButton label="Hosting" count={hosting.length} compact={compactTabs} active={tab === 'hosting'} onPress={() => setTab('hosting')} />
         </View>
 
         <LoadState />
@@ -180,19 +183,33 @@ function TabButton({
   label,
   count,
   active,
+  compact,
   highlight = false,
   onPress,
 }: {
   label: string;
   count: number;
   active: boolean;
+  compact: boolean; // smaller text when the bar is narrow
   highlight?: boolean; // purple count when there's something waiting (Invites)
   onPress: () => void;
 }) {
+  // Each tab is as wide as its label and count (not a fixed quarter), and the label never wraps: at worst it's cut short with "…"
   return (
-    <Pressable onPress={onPress} style={[styles.tab, active && styles.tabActive]} accessibilityRole="tab" accessibilityState={{ selected: active }}>
-      <Text style={[styles.tabText, { color: active ? rally.primary : rally.onSurfaceVariant }]}>{label}</Text>
-      <Text style={[styles.tabCount, active && styles.tabCountActive, highlight && count > 0 && styles.tabCountInvite]}>{count}</Text>
+    <Pressable
+      onPress={onPress}
+      style={[styles.tab, compact && styles.tabCompact, active && styles.tabActive]}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={`${label}, ${count}`}>
+      <Text numberOfLines={1} style={[styles.tabText, compact && styles.tabTextCompact, { color: active ? rally.primary : rally.onSurfaceVariant }]}>
+        {label}
+      </Text>
+      <Text
+        numberOfLines={1}
+        style={[styles.tabCount, compact && styles.tabCountCompact, active && styles.tabCountActive, highlight && count > 0 && styles.tabCountInvite]}>
+        {count}
+      </Text>
     </Pressable>
   );
 }
@@ -343,9 +360,23 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     ...shadow.sm,
   },
-  tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: 8, paddingHorizontal: 2, borderRadius: 8 },
+  tab: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+  },
+  tabCompact: { gap: 2, paddingHorizontal: 2 },
   tabActive: { backgroundColor: rally.surfaceContainerLowest, ...shadow.sm },
-  tabText: { ...type.labelMd },
+  tabText: { ...type.labelMd, flexShrink: 1 },
+  tabTextCompact: { fontSize: 11, letterSpacing: 0 },
   tabCount: {
     fontFamily: fonts.bold,
     fontSize: 10,
@@ -354,7 +385,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     borderRadius: 999,
     overflow: 'hidden',
+    flexShrink: 0,
   },
+  tabCountCompact: { paddingHorizontal: 4 },
   tabCountActive: { color: rally.white, backgroundColor: rally.primaryContainer },
   tabCountInvite: { color: rally.white, backgroundColor: rally.invite },
   inviteNudge: {
