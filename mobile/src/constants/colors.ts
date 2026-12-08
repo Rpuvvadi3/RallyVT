@@ -22,3 +22,9 @@ export const colors = {
 const expoHost = Constants.expoConfig?.hostUri?.split(':')[0];
 export const API_URL =
   process.env.EXPO_PUBLIC_API_URL ?? (expoHost ? `http://${expoHost}:3000` : 'http://localhost:3000');
+
+// Plain http sends login tokens and chat messages unencrypted. Fine on your own Wi-Fi while developing; a release build
+// must point EXPO_PUBLIC_API_URL at an https:// server (see docs/security-team-notes.md).
+if (!__DEV__ && API_URL.startsWith('http://')) {
+  console.warn(`API_URL is not HTTPS (${API_URL}). Logins and messages will travel unencrypted.`);
+}

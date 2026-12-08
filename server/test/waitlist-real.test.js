@@ -19,6 +19,8 @@ test.before(async () => {
   // Before anything loads db.js. dotenv doesn't overwrite variables that are already set, so server/.env can't win.
   process.env.DATABASE_URL = url;
   process.env.JWT_SECRET = 'test-secret';
+  process.env.CHAT_ENCRYPTION_KEYS = '1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='; // test only
+  process.env.CHAT_ENCRYPTION_ACTIVE_KEY = '';
   db = require('../src/db');
   app = require('../src/app');
   tokens = require('../src/auth/tokens');

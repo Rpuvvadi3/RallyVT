@@ -13,6 +13,7 @@ const AVATAR = 30;
 // One line of the group chat: a confirmed message from the server, or one of my own still being sent / failed
 export type GroupBubbleItem = {
   key: string;
+  messageId?: string; // the server's id (confirmed messages only), so someone else's message can be reported
   senderKey: string; // who sent it ('me' for all of my messages), so runs can be grouped
   mine: boolean;
   name: string;
@@ -35,16 +36,18 @@ type GroupBubbleProps = {
   newer: GroupBubbleItem | undefined; // the message just after this one in time
   onRetry: (key: string) => void;
   onDiscard: (key: string) => void;
+  onReport?: (item: GroupBubbleItem) => void; // long press on someone else's message
 };
 
 // Styled like the direct-message bubbles (components/dms/dm-bubble.tsx): mine on the right in maroon, theirs on the left.
 // Others' runs start with their photo and name; the time shows under the last message of each run.
-export const GroupBubble = memo(function GroupBubble({ item, older, newer, onRetry, onDiscard }: GroupBubbleProps) {
+export const GroupBubble = memo(function GroupBubble({ item, older, newer, onRetry, onDiscard, onReport }: GroupBubbleProps) {
   const newDay = !older || !sameDay(item.createdAt, older.createdAt);
   const startsRun = !sameRun(older, item);
   const endsRun = !sameRun(item, newer);
   const failed = item.state === 'failed';
   const sending = item.state === 'sending';
+  const reportable = !item.mine && !!item.messageId && !!onReport;
 
   return (
     <View>
@@ -65,9 +68,9 @@ export const GroupBubble = memo(function GroupBubble({ item, older, newer, onRet
           )}
           <Pressable
             onPress={failed ? () => onRetry(item.key) : undefined}
-            onLongPress={failed ? () => onDiscard(item.key) : undefined}
+            onLongPress={failed ? () => onDiscard(item.key) : reportable ? () => onReport?.(item) : undefined}
             delayLongPress={350}
-            disabled={!failed}
+            disabled={!failed && !reportable}
             style={({ pressed }) => [
               styles.bubble,
               item.mine ? styles.bubbleMine : styles.bubbleTheirs,
@@ -75,7 +78,7 @@ export const GroupBubble = memo(function GroupBubble({ item, older, newer, onRet
               failed && styles.bubbleFailed,
               pressed && { opacity: 0.8 },
             ]}
-            accessibilityHint={failed ? 'Not sent. Tap to retry, or press and hold to discard.' : undefined}>
+            accessibilityHint={failed ? 'Not sent. Tap to retry, or press and hold to discard.' : reportable ? 'Press and hold to report' : undefined}>
             <Text style={[styles.body, item.mine && !failed && { color: rally.white }]} selectable={!failed}>
               {item.body}
             </Text>

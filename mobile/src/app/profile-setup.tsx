@@ -21,11 +21,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Dialog } from '@/components/events/dialog';
 import { FriendsPanel } from '@/components/friends/friends-panel';
 import { API_URL, colors } from '@/constants/colors';
 import { INTERESTS } from '@/constants/interests';
 import { ApiError, apiJson, authHeaders, photoFile, resolveImageUrl } from '@/lib/api';
-import { clearSession, getSessionUser } from '@/lib/auth/session';
+import { signOutEverywhere, signOutThisDevice } from '@/lib/auth/logout';
+import { getSessionUser } from '@/lib/auth/session';
 
 // What GET /profiles/me returns
 type ProfileData = {
@@ -48,12 +50,16 @@ function goBack() {
   else router.replace('/events');
 }
 
-// Forgets the login on this device, closes every open screen (so the next person doesn't see this
-// account's events), and goes to Sign up / Log in
-async function logOut() {
-  await clearSession();
+// Closes every open screen (so the next person doesn't see this account's events) and goes to Sign up / Log in
+function leaveToAuth() {
   if (router.canDismiss()) router.dismissAll();
   router.replace('/auth');
+}
+
+// Forgets the login on this device and closes the live chat connection
+async function logOut() {
+  await signOutThisDevice();
+  leaveToAuth();
 }
 
 // Which tab of the profile page is showing
@@ -106,6 +112,8 @@ export default function ProfileSetupScreen() {
   const [interests, setInterests] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmEverywhere, setConfirmEverywhere] = useState(false);
+  const [everywhereError, setEverywhereError] = useState('');
   const [saved, setSaved] = useState(false);
   // Photo already on the account (from sign up or an earlier save); a new pick replaces it
   const [existingPhotoUrl, setExistingPhotoUrl] = useState<string | null>(null);
@@ -415,8 +423,36 @@ export default function ProfileSetupScreen() {
             <MaterialIcons name="logout" size={20} color={colors.red} />
             <Text style={styles.logoutText}>Log Out</Text>
           </Pressable>
+          <Pressable
+            style={styles.logoutEverywhere}
+            onPress={() => setConfirmEverywhere(true)}
+            accessibilityRole="button">
+            <MaterialIcons name="devices" size={18} color={colors.textMuted} />
+            <Text style={styles.logoutEverywhereText}>Log out of all devices</Text>
+          </Pressable>
+          {everywhereError !== '' && <Text style={styles.logoutError}>{everywhereError}</Text>}
         </View>
       </ScrollView>
+
+      {/* "Are you sure?" before signing out every phone and browser */}
+      {confirmEverywhere && (
+        <Dialog
+          icon="devices"
+          title="Log out of all devices?"
+          message="Every phone and browser signed in to this account, including this one, will need to log in again. Use this if you lost a phone or think someone else is signed in."
+          confirmLabel="Log out everywhere"
+          cancelLabel="Cancel"
+          destructive
+          onClose={(ok) => {
+            setConfirmEverywhere(false);
+            if (!ok) return;
+            setEverywhereError('');
+            signOutEverywhere()
+              .then(leaveToAuth)
+              .catch((err) => setEverywhereError(err?.message ?? "Couldn't reach the server. Try again."));
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 }
@@ -740,5 +776,24 @@ const styles = StyleSheet.create({
     fontFamily: 'PlusJakartaSans_600SemiBold',
     fontSize: 16,
     color: colors.red,
+  },
+  logoutEverywhere: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 8,
+    paddingVertical: 12,
+  },
+  logoutEverywhereText: {
+    fontFamily: 'PlusJakartaSans_600SemiBold',
+    fontSize: 14,
+    color: colors.textMuted,
+  },
+  logoutError: {
+    fontFamily: 'PlusJakartaSans_400Regular',
+    fontSize: 13,
+    color: colors.red,
+    textAlign: 'center',
   },
 });

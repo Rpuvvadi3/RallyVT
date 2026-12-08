@@ -2,7 +2,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar } from '@/components/events/avatar';
 import { Dialog } from '@/components/events/dialog';
@@ -24,6 +24,7 @@ import {
   unfriend,
 } from '@/lib/friends/api';
 import { goBack } from '@/lib/navigation';
+import { blockUser, unblockUser } from '@/lib/safety/api';
 import type { IconName } from '@/lib/events/format';
 
 // Icon for an interest chip, from the same list Edit Profile uses (a star if it's not in the list)
@@ -53,6 +54,8 @@ export default function PersonScreen() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmUnfriend, setConfirmUnfriend] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [confirmBlock, setConfirmBlock] = useState(false);
 
   // Load this person's profile and how you're connected
   useEffect(() => {
@@ -62,6 +65,7 @@ export default function PersonScreen() {
         if (!active) return;
         setData(p);
         setStatus(p.friendStatus);
+        setBlocked(!!p.blockedByMe);
       })
       .catch((err) => {
         if (active) setError(err.status === 404 ? "We couldn't find that person." : err.message);
@@ -107,6 +111,27 @@ export default function PersonScreen() {
     }
   }
 
+  // Block or unblock, then show the result
+  async function toggleBlock(block: boolean) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (block) {
+        const reply = await blockUser(id);
+        setStatus(reply.friendStatus);
+        showToast(`Blocked ${firstName}`);
+      } else {
+        await unblockUser(id);
+        showToast(`Unblocked ${firstName}`);
+      }
+      setBlocked(block);
+    } catch (err: any) {
+      showToast(err.message ?? 'Something went wrong. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <View style={styles.screen}>
       <TopBar title="Profile" showLocation={false} onBack={() => goBack()} />
@@ -138,7 +163,12 @@ export default function PersonScreen() {
           {p.pronouns !== '' && <Text style={styles.pronouns}>{p.pronouns}</Text>}
           {mutuals !== '' && <Text style={styles.mutuals}>{mutuals}</Text>}
 
-          <View style={styles.buttonRow}>
+          {blocked && (
+            <View style={styles.buttonRow}>
+              <PillButton big icon="block" label="Unblock" onPress={() => toggleBlock(false)} />
+            </View>
+          )}
+          <View style={[styles.buttonRow, blocked && styles.hidden]}>
             {status === 'self' && (
               <PillButton big icon="edit" label="Edit Profile" filled onPress={() => router.push('/profile-setup')} />
             )}
@@ -161,6 +191,11 @@ export default function PersonScreen() {
               </>
             )}
           </View>
+          {status !== 'self' && !blocked && (
+            <Pressable onPress={() => setConfirmBlock(true)} accessibilityRole="button" hitSlop={8}>
+              <Text style={styles.blockLink}>Block {firstName}</Text>
+            </Pressable>
+          )}
         </View>
 
         {/* Year and major side by side; a tile is left out when that field is empty */}
@@ -194,6 +229,22 @@ export default function PersonScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* "Are you sure?" popup before blocking */}
+      {confirmBlock && (
+        <Dialog
+          icon="block"
+          title={`Block ${firstName}?`}
+          message="Neither of you will be able to message the other or send friend requests, and you won't see their messages in event or group chats. They won't be told."
+          confirmLabel="Block"
+          cancelLabel="Cancel"
+          destructive
+          onClose={(ok) => {
+            setConfirmBlock(false);
+            if (ok) toggleBlock(true);
+          }}
+        />
+      )}
 
       {/* "Are you sure?" popup before unfriending */}
       {confirmUnfriend && (
@@ -237,6 +288,8 @@ const styles = StyleSheet.create({
   },
   mutuals: { ...type.labelMd, color: rally.secondary, textAlign: 'center' },
   buttonRow: { flexDirection: 'row', gap: 8, marginTop: 8, alignSelf: 'stretch' },
+  hidden: { display: 'none' },
+  blockLink: { ...type.labelMd, color: rally.onSurfaceVariant, marginTop: 4, textDecorationLine: 'underline' },
   tileRow: { flexDirection: 'row', gap: 12 },
   tile: { flex: 1, gap: 4 },
   tileLabel: { ...type.labelSm, color: rally.onSurfaceVariant },

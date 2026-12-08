@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GroupBubble, type GroupBubbleItem } from '@/components/chat/group-bubble';
 import { Dialog, type DialogOptions } from '@/components/events/dialog';
 import { IconButton } from '@/components/events/icon-button';
+import { ReportSheet, type ReportTarget } from '@/components/safety/report-sheet';
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
 import {
   describeError,
@@ -60,6 +61,8 @@ export default function GroupChatScreen() {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [report, setReport] = useState<ReportTarget | null>(null);
+  const [notice, setNotice] = useState('');
   const [text, setTextState] = useState('');
   const textRef = useRef(''); // the live text, so two taps in the same instant can't both send it
   const setText = useCallback((v: string) => {
@@ -296,6 +299,7 @@ export default function GroupChatScreen() {
   const items: GroupBubbleItem[] = [
     ...messages.map((m) => ({
       key: String(m.seq),
+      messageId: m.id,
       senderKey: m.mine ? 'me' : m.sender.id,
       mine: m.mine,
       name: m.sender.name,
@@ -315,6 +319,11 @@ export default function GroupChatScreen() {
       error: p.error,
     })),
   ];
+  // Long press on someone else's message: report it (components/safety/report-sheet.tsx)
+  const reportItem = (item: GroupBubbleItem) => {
+    if (item.mine || !item.messageId) return;
+    setReport({ chatKind: 'group', chatId: id, messageId: item.messageId, senderName: item.name });
+  };
   const retryPending = (clientId: string) => {
     const p = pending.find((x) => x.clientId === clientId);
     if (p) deliver(p);
@@ -413,7 +422,15 @@ export default function GroupChatScreen() {
             )}
 
             {items.map((item, i) => (
-              <GroupBubble key={item.key} item={item} older={items[i - 1]} newer={items[i + 1]} onRetry={retryPending} onDiscard={askDiscard} />
+              <GroupBubble
+                key={item.key}
+                item={item}
+                older={items[i - 1]}
+                newer={items[i + 1]}
+                onRetry={retryPending}
+                onDiscard={askDiscard}
+                onReport={reportItem}
+              />
             ))}
           </ScrollView>
 
@@ -441,8 +458,25 @@ export default function GroupChatScreen() {
             </Pressable>
           </View>
           {text.length > MESSAGE_MAX - 100 && <Text style={styles.counter}>{text.length}/{MESSAGE_MAX}</Text>}
+          {notice !== '' && (
+            <Text style={styles.counter} accessibilityLiveRegion="polite">
+              {notice}
+            </Text>
+          )}
         </>
       )}
+        {report && (
+          <ReportSheet
+            {...report}
+            onClose={(message) => {
+              setReport(null);
+              if (message) {
+                setNotice(message);
+                setTimeout(() => setNotice(''), 4000);
+              }
+            }}
+          />
+        )}
       </KeyboardAvoidingView>
 
       {dialog && (

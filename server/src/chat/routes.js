@@ -10,18 +10,23 @@ const { requireAuth } = require('../auth/tokens');
 const { getChatAccess, chatMemberIds, UUID_RE, END_TIME, DISPLAY_NAME } = require('./access');
 const { MESSAGE_SELECT, toMessage, createMessage } = require('./messages');
 const { emitToUsers } = require('./socket');
+const { chatSends, RATE_LIMITED } = require('../security/rate-limit');
+const { hideBlockedSendersSql } = require('../security/blocks');
+const { auditReq } = require('../security/audit');
 
 const MAX_LENGTH = 2000;
 const PAGE_SIZE = 50;
 
 function sendError(res, err, what) {
   console.error(`${what} failed:`, err.code || '', err.message);
-  if (err.code === '42P01') return res.status(503).json({ error: 'The chat database is not set up yet.' });
+  // 42P01 = missing table, 42703 = missing column: a migration (007 or 010) hasn't been run yet
+  if (err.code === '42P01' || err.code === '42703') return res.status(503).json({ error: 'The chat database is not set up yet.' });
   return res.status(500).json({ error: 'Something went wrong. Please try again.' });
 }
 
 // 404 when the user may not know the event exists, 403 when they just aren't going
-function refuseRead(res, access) {
+function refuseRead(req, res, access) {
+  auditReq(req, 'chat_forbidden', { chat: 'event', eventId: req.params.id, why: access.found ? 'not-member' : 'not-found' });
   if (!access.found) return res.status(404).json({ error: 'Event not found.' });
   return res.status(403).json({ error: 'RSVP to this rally to join its chat.', code: 'not-member' });
 }
@@ -31,20 +36,6 @@ const CLOSED_TEXT = {
   cancelled: 'This rally was cancelled, so its chat is read-only.',
 };
 
-// Basic flood protection: at most 10 messages per 10 seconds per person (kept in memory)
-const recentSends = new Map();
-function tooFast(userId) {
-  const now = Date.now();
-  const times = (recentSends.get(userId) || []).filter((t) => now - t < 10_000);
-  if (times.length >= 10) {
-    recentSends.set(userId, times);
-    return true;
-  }
-  times.push(now);
-  recentSends.set(userId, times);
-  return false;
-}
-
 const eventChat = express.Router();
 eventChat.use(requireAuth);
 
@@ -53,11 +44,12 @@ eventChat.param('id', (req, res, next, id) => {
   next();
 });
 
-// GET /events/:id/messages: a page of messages (newest first) plus the chat's details
+// GET /events/:id/messages: a page of messages (newest first) plus the chat's details.
+// Messages from people the user blocked are left out.
 eventChat.get('/:id/messages', async (req, res) => {
   try {
     const access = await getChatAccess(req.params.id, req.userId);
-    if (!access.canRead) return refuseRead(res, access);
+    if (!access.canRead) return refuseRead(req, res, access);
 
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || PAGE_SIZE, 1), 100);
     const before = typeof req.query.before === 'string' && UUID_RE.test(req.query.before) ? req.query.before : null;
@@ -65,9 +57,10 @@ eventChat.get('/:id/messages', async (req, res) => {
       `${MESSAGE_SELECT}
        WHERE m.event_id = $1
          AND ($2::uuid IS NULL OR (m.created_at, m.id) < (SELECT created_at, id FROM event_messages WHERE id = $2 AND event_id = $1))
+         AND ${hideBlockedSendersSql('$4')}
        ORDER BY m.created_at DESC, m.id DESC
        LIMIT $3`,
-      [req.params.id, before, limit + 1]
+      [req.params.id, before, limit + 1, req.userId]
     );
     const e = access.event;
     res.json({
@@ -99,10 +92,11 @@ eventChat.post('/:id/messages', async (req, res) => {
     const clientId = typeof req.body?.clientId === 'string' ? req.body.clientId.slice(0, 64) : null;
 
     const access = await getChatAccess(req.params.id, req.userId);
-    if (!access.canRead) return refuseRead(res, access);
+    if (!access.canRead) return refuseRead(req, res, access);
     if (!access.canPost) return res.status(409).json({ error: CLOSED_TEXT[access.reason], code: access.reason });
-    if (tooFast(req.userId)) {
-      return res.status(429).json({ error: "You're sending messages too fast. Wait a moment.", code: 'rate-limited' });
+    if (chatSends.tooFast(req.userId)) {
+      auditReq(req, 'rate_limited', 'event-chat');
+      return res.status(429).json(RATE_LIMITED);
     }
 
     const message = await createMessage({ eventId: req.params.id, senderId: req.userId, body, clientId });
@@ -116,7 +110,7 @@ eventChat.post('/:id/messages', async (req, res) => {
 eventChat.post('/:id/messages/read', async (req, res) => {
   try {
     const access = await getChatAccess(req.params.id, req.userId);
-    if (!access.canRead) return refuseRead(res, access);
+    if (!access.canRead) return refuseRead(req, res, access);
     await db.query(
       `INSERT INTO event_chat_reads (event_id, user_id, last_read_at) VALUES ($1, $2, now())
        ON CONFLICT (event_id, user_id) DO UPDATE SET last_read_at = now()`,
@@ -135,7 +129,7 @@ eventChat.delete('/:id/messages/:messageId', async (req, res) => {
   try {
     if (!UUID_RE.test(req.params.messageId)) return res.status(404).json({ error: 'Message not found.' });
     const access = await getChatAccess(req.params.id, req.userId);
-    if (!access.canRead) return refuseRead(res, access);
+    if (!access.canRead) return refuseRead(req, res, access);
 
     const { rows } = await db.query(
       `SELECT sender_id, kind, deleted_at FROM event_messages WHERE id = $1 AND event_id = $2`,
@@ -145,10 +139,13 @@ eventChat.delete('/:id/messages/:messageId', async (req, res) => {
     if (!msg) return res.status(404).json({ error: 'Message not found.' });
     if (msg.kind === 'system') return res.status(403).json({ error: "Updates from Rally VT can't be deleted.", code: 'system' });
     if (msg.sender_id !== req.userId && !access.isHost) {
+      auditReq(req, 'chat_forbidden', { chat: 'event', why: 'delete-not-own' });
       return res.status(403).json({ error: 'You can only delete your own messages.', code: 'not-allowed' });
     }
     if (!msg.deleted_at) {
-      await db.query(`UPDATE event_messages SET deleted_at = now(), body = '' WHERE id = $1`, [req.params.messageId]);
+      await db.query(`UPDATE event_messages SET deleted_at = now(), body = NULL, body_enc = NULL WHERE id = $1`, [
+        req.params.messageId,
+      ]);
       emitToUsers(await chatMemberIds(req.params.id), 'chat:deleted', {
         eventId: req.params.id,
         messageId: req.params.messageId,
@@ -174,17 +171,18 @@ chats.get('/', async (req, res) => {
               (SELECT count(*) FROM event_messages m
                 WHERE m.event_id = e.id AND m.deleted_at IS NULL
                   AND m.sender_id IS DISTINCT FROM $1
+                  AND ${hideBlockedSendersSql('$1')}
                   AND m.created_at > COALESCE(cr.last_read_at, '-infinity'))::int AS unread_count,
-              lm.id AS lm_id, lm.kind AS lm_kind, lm.body AS lm_body, lm.created_at AS lm_created_at,
+              lm.id AS lm_id, lm.kind AS lm_kind, lm.body AS lm_body, lm.body_enc AS lm_body_enc, lm.created_at AS lm_created_at,
               lm.deleted_at AS lm_deleted_at, lm.sender_id AS lm_sender_id, lm.sender_name AS lm_sender_name
        FROM events e
        LEFT JOIN event_chat_reads cr ON cr.event_id = e.id AND cr.user_id = $1
        LEFT JOIN LATERAL (
-         SELECT m.id, m.kind, m.body, m.created_at, m.deleted_at, m.sender_id, ${DISPLAY_NAME} AS sender_name
+         SELECT m.id, m.kind, m.body, m.body_enc, m.created_at, m.deleted_at, m.sender_id, ${DISPLAY_NAME} AS sender_name
          FROM event_messages m
          LEFT JOIN users u ON u.id = m.sender_id
          LEFT JOIN profiles p ON p.user_id = m.sender_id
-         WHERE m.event_id = e.id
+         WHERE m.event_id = e.id AND ${hideBlockedSendersSql('$1')}
          ORDER BY m.created_at DESC, m.id DESC
          LIMIT 1
        ) lm ON true
@@ -210,6 +208,7 @@ chats.get('/', async (req, res) => {
               event_id: row.id,
               kind: row.lm_kind,
               body: row.lm_body,
+              body_enc: row.lm_body_enc,
               created_at: row.lm_created_at,
               deleted_at: row.lm_deleted_at,
               sender_id: row.lm_sender_id,

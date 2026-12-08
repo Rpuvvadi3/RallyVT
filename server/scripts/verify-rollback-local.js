@@ -17,6 +17,8 @@ if (!url || !isLocalUrl(url)) {
 }
 process.env.DATABASE_URL = url; // the app under test uses it too (dotenv never overrides it)
 process.env.JWT_SECRET = 'test-secret';
+process.env.CHAT_ENCRYPTION_KEYS = '1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='; // test only
+process.env.CHAT_ENCRYPTION_ACTIVE_KEY = '';
 
 const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');

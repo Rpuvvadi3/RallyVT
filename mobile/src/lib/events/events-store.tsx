@@ -6,7 +6,7 @@ import { Dialog, type DialogOptions } from '@/components/events/dialog';
 import { ShareSheetHost } from '@/components/events/share-sheet';
 import { Toast } from '@/components/events/toast';
 import { ApiError, apiJson } from '@/lib/api';
-import { clearSession } from '@/lib/auth/session';
+import { signOutThisDevice } from '@/lib/auth/logout';
 
 import {
   cancelDeadline,
@@ -159,7 +159,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
 
   // The login expired or was never there: forget it and go to log in
   function handleLoggedOut() {
-    clearSession();
+    signOutThisDevice();
     showToast('Please log in again.');
     router.replace('/auth');
   }

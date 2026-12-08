@@ -1,11 +1,13 @@
 // Shared setup for the API tests. Two modes:
 //   default                      -> in-memory fake db (fast, no database)
 //   TEST_DATABASE_URL=<local>    -> the real Postgres at that URL (must be localhost; test users are <tag>.test.invalid and are deleted afterwards)
-// Always set before requiring the app: JWT_SECRET, DATABASE_URL.
+// Always set before requiring the app: JWT_SECRET, DATABASE_URL, CHAT_ENCRYPTION_KEYS.
 const crypto = require('crypto');
 
 const REAL = !!process.env.TEST_DATABASE_URL;
 process.env.JWT_SECRET = 'test-secret';
+process.env.CHAT_ENCRYPTION_KEYS = '1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='; // test only
+process.env.CHAT_ENCRYPTION_ACTIVE_KEY = '';
 
 if (REAL) {
   const { isLocalUrl } = require('../scripts/db-guard');
@@ -46,6 +48,7 @@ async function reset() {
   if (REAL) return db.query('DELETE FROM users WHERE email LIKE $1', [`%@${DOMAIN}`]);
   const s = fake.state;
   s.users.clear();
+  s.versions.clear();
   s.groups = [];
   s.members = [];
 }
@@ -54,6 +57,7 @@ const one = async (sql, p) => (await db.query(sql, p)).rows[0];
 
 module.exports = {
   REAL,
+  fake, // the in-memory state (null with a real database)
   db,
   uid,
   newUser,

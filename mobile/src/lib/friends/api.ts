@@ -23,6 +23,7 @@ export type PersonProfile = {
   };
   friendStatus: FriendStatus;
   mutuals: Mutuals;
+  blockedByMe?: boolean; // missing from servers older than 010_security.sql
 };
 
 // What GET /friends returns: requests to me, requests I sent, and my friends

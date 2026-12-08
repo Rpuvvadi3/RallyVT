@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MessageRow } from '@/components/chat/message-row';
 import { Dialog, type DialogOptions } from '@/components/events/dialog';
+import { ReportSheet, type ReportTarget } from '@/components/safety/report-sheet';
 import { IconButton } from '@/components/events/icon-button';
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
 import type { ChatMessage } from '@/lib/chat/types';
@@ -42,6 +43,7 @@ export default function EventChatScreen() {
   const { info, messages, status, error, hasMore, loadingOlder, me } = chat;
   const [draft, setDraft] = useState('');
   const [dialog, setDialog] = useState<(DialogOptions & { onConfirm: () => void }) | null>(null);
+  const [report, setReport] = useState<(ReportTarget & { canRemove: boolean; message: ChatMessage }) | null>(null);
 
   const send = () => {
     const text = draft.trim();
@@ -65,6 +67,18 @@ export default function EventChatScreen() {
         return;
       }
       const mine = message.sender?.id === me?.id;
+      // Someone else's message: report it (the host can also remove it from there)
+      if (!mine && message.sender) {
+        setReport({
+          chatKind: 'event',
+          chatId: id,
+          messageId: message.id,
+          senderName: message.sender.fullName,
+          canRemove: !!info?.isHost,
+          message,
+        });
+        return;
+      }
       if (!mine && !info?.isHost) return;
       setDialog({
         title: 'Delete message?',
@@ -78,7 +92,7 @@ export default function EventChatScreen() {
         onConfirm: () => chat.remove(message).then((err) => err && showToast(err)),
       });
     },
-    [chat, me?.id, info?.isHost, showToast],
+    [chat, id, me?.id, info?.isHost, showToast],
   );
 
   const onPressFailed = useCallback(
@@ -205,6 +219,28 @@ export default function EventChatScreen() {
         )}
       </KeyboardAvoidingView>
 
+      {report && (
+        <ReportSheet
+          {...report}
+          extraAction={
+            report.canRemove
+              ? {
+                  label: 'Delete for everyone',
+                  icon: 'delete-outline',
+                  onPress: () => {
+                    const target = report.message;
+                    setReport(null);
+                    chat.remove(target).then((err) => err && showToast(err));
+                  },
+                }
+              : undefined
+          }
+          onClose={(toast) => {
+            setReport(null);
+            if (toast) showToast(toast);
+          }}
+        />
+      )}
       {dialog && (
         <Dialog
           {...dialog}

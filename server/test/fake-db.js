@@ -1,6 +1,6 @@
 // In-memory stand-in for the Postgres pool, understanding exactly the statements groups/routes.js sends.
 // Used by groups.test.js, and by the mobile UI's mock API server. It touches no database.
-const state = { users: new Set(), groups: [], members: [], seq: 0, clock: 0 };
+const state = { users: new Set(), versions: new Map(), groups: [], members: [], seq: 0, clock: 0 };
 const err = (code) => Object.assign(new Error(code), { code });
 const now = () => new Date(1700000000000 + ++state.clock * 1000);
 const uid = () => `00000000-0000-4000-8000-${String(++state.seq).padStart(12, '0')}`;
@@ -15,6 +15,18 @@ const byName = (a, b) => a.name.localeCompare(b.name);
 async function run(sql, p = []) {
   const s = sql.replace(/\s+/s, ' ');
   if (/^(BEGIN|COMMIT|ROLLBACK)/.test(s.trim())) return { rows: [] };
+  // requireAuth's revocation check (auth/tokens.js): deleted users have no row
+  if (/SELECT token_version FROM users WHERE id = \$1/.test(sql)) {
+    return { rows: state.users.has(p[0]) ? [{ token_version: state.versions.get(p[0]) ?? 0 }] : [] };
+  }
+  // POST /auth/logout-all
+  if (/UPDATE users SET token_version = token_version \+ 1 WHERE id = \$1/.test(sql)) {
+    if (!state.users.has(p[0])) return { rows: [], rowCount: 0 };
+    state.versions.set(p[0], (state.versions.get(p[0]) ?? 0) + 1);
+    return { rows: [], rowCount: 1 };
+  }
+  // POST /auth/login: fake users have no password, so every login fails (enough to test throttling)
+  if (/SELECT \* FROM users WHERE email = \$1/.test(sql)) return { rows: [] };
   if (/WITH g AS \(\s*INSERT INTO groups/.test(sql)) {
     const [name, description, type, owner] = p;
     if (!state.users.has(owner)) throw err('23503');

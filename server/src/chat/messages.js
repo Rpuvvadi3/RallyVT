@@ -1,11 +1,15 @@
 // Reading and writing chat messages, shared by the chat routes and system messages.
+// Message text is encrypted at rest (security/crypto.js): new rows only have body_enc.
+const crypto = require('crypto');
 const db = require('../db');
 const { chatMemberIds, DISPLAY_NAME, PHOTO } = require('./access');
 const { emitToUsers } = require('./socket');
+const { readBody, sealBody } = require('../security/crypto');
+const { withoutBlockersOf } = require('../security/blocks');
 
 // One message row with its sender's public details (never their email). Alias the message table as m.
 const MESSAGE_SELECT = `
-  SELECT m.id, m.event_id, m.kind, m.body, m.created_at, m.deleted_at, m.sender_id,
+  SELECT m.id, m.event_id, m.kind, m.body, m.body_enc, m.created_at, m.deleted_at, m.sender_id,
          ${DISPLAY_NAME} AS sender_name, ${PHOTO} AS sender_photo
   FROM event_messages m
   LEFT JOIN users u ON u.id = m.sender_id
@@ -18,7 +22,7 @@ function toMessage(row) {
     id: row.id,
     eventId: row.event_id,
     kind: row.kind,
-    body: deleted ? null : row.body,
+    body: deleted ? null : readBody(row, 'event_messages', row.event_id, row.id),
     createdAt: row.created_at,
     deleted,
     sender: row.sender_id ? { id: row.sender_id, fullName: row.sender_name, photoUrl: row.sender_photo } : null,
@@ -30,12 +34,14 @@ async function loadMessage(id, client = db) {
   return rows[0] ? toMessage(rows[0]) : null;
 }
 
-// Saves a message and pushes it live to everyone in the chat. Access must be checked by the caller.
+// Saves a message and pushes it live to everyone in the chat, except people who blocked the sender.
+// Access must be checked by the caller.
 // clientId is the sender's temporary id, echoed back so their app can swap its placeholder for the real message.
 async function createMessage({ eventId, senderId = null, kind = 'user', body, clientId = null }) {
+  const id = crypto.randomUUID(); // made here so the ciphertext is bound to this row
   const { rows } = await db.query(
-    `INSERT INTO event_messages (event_id, sender_id, kind, body) VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
-    [eventId, senderId, kind, body]
+    `INSERT INTO event_messages (id, event_id, sender_id, kind, body_enc) VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at`,
+    [id, eventId, senderId, kind, sealBody(body, 'event_messages', eventId, id)]
   );
   if (senderId) {
     // The sender has obviously read everything up to their own message
@@ -46,7 +52,7 @@ async function createMessage({ eventId, senderId = null, kind = 'user', body, cl
     );
   }
   const message = await loadMessage(rows[0].id);
-  emitToUsers(await chatMemberIds(eventId), 'chat:message', { ...message, clientId });
+  emitToUsers(await withoutBlockersOf(await chatMemberIds(eventId), senderId), 'chat:message', { ...message, clientId });
   return message;
 }
 

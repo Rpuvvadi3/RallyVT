@@ -7,10 +7,12 @@
     "dev": "nodemon src/server.js",
     "db:check": "node scripts/check-db.js",
     "db:run": "node scripts/run-sql.js",
-    "test": "node --test test/groups.test.js test/groups-real.test.js test/groups-chat.test.js test/moderation.test.js test/flagged-client.test.js test/groups-events.test.js test/landmarks.test.js test/bring-items.test.js test/bring-items-api.test.js test/recurrence.test.js test/recurrence-parity.test.js test/recurring-events.test.js test/series-feed.test.js test/series-display.test.js test/capabilities.test.js test/publish-compat.test.js test/drafts.test.js test/db-guard.test.js test/dms.test.js test/waitlist-real.test.js test/recommend.test.js test/recommend-real.test.js",
+    "test": "node --test test/groups.test.js test/groups-real.test.js test/groups-chat.test.js test/moderation.test.js test/flagged-client.test.js test/groups-events.test.js test/landmarks.test.js test/bring-items.test.js test/bring-items-api.test.js test/recurrence.test.js test/recurrence-parity.test.js test/recurring-events.test.js test/series-feed.test.js test/series-display.test.js test/capabilities.test.js test/publish-compat.test.js test/drafts.test.js test/db-guard.test.js test/dms.test.js test/waitlist-real.test.js test/recommend.test.js test/recommend-real.test.js test/crypto.test.js test/rate-limit.test.js test/security.test.js test/chat-security-real.test.js",
     "db:verify-local": "node scripts/verify-migrations-local.js",
     "db:verify-rollback-local": "node scripts/verify-rollback-local.js",
-    "db:snapshot": "node scripts/db-snapshot.js"
+    "db:snapshot": "node scripts/db-snapshot.js",
+    "db:encrypt-chats": "node scripts/encrypt-chat-backfill.js",
+    "reports:list": "node scripts/list-reports.js"
   },
   "keywords": [],
   "author": "",
@@ -21,6 +23,7 @@
     "cors": "^2.8.6",
     "dotenv": "^18.0.3",
     "express": "^5.2.1",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
     "nodemailer": "^10.2.1",
@@ -28,6 +31,7 @@
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "^3.1.14",
+    "socket.io-client": "^4.8.4"
   }
 }

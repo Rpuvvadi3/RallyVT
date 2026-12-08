@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DmBubble } from '@/components/dms/dm-bubble';
 import { Avatar } from '@/components/events/avatar';
 import { Dialog, type DialogOptions } from '@/components/events/dialog';
+import { ReportSheet, type ReportTarget } from '@/components/safety/report-sheet';
 import { IconButton } from '@/components/events/icon-button';
 import { openPerson } from '@/components/friends/person-row';
 import { fonts, GUTTER, rally, type } from '@/constants/event-theme';
@@ -36,6 +37,7 @@ export default function DirectMessageScreen() {
   const { info, messages, status, error, hasMore, loadingOlder, myId } = dm;
   const [draft, setDraft] = useState('');
   const [dialog, setDialog] = useState<(DialogOptions & { onConfirm: () => void }) | null>(null);
+  const [report, setReport] = useState<ReportTarget | null>(null);
   const person = info?.person;
   const firstName = person?.fullName.split(' ')[0] ?? 'them';
 
@@ -60,7 +62,11 @@ export default function DirectMessageScreen() {
         });
         return;
       }
-      if (message.senderId !== myId) return;
+      // Their message: report it
+      if (message.senderId !== myId) {
+        setReport({ chatKind: 'dm', chatId: id, messageId: message.id, senderName: person?.fullName ?? '' });
+        return;
+      }
       setDialog({
         title: 'Delete message?',
         message: 'It will show as "Message deleted" for both of you.',
@@ -71,7 +77,7 @@ export default function DirectMessageScreen() {
         onConfirm: () => dm.remove(message).then((err) => err && showToast(err)),
       });
     },
-    [dm, myId, showToast],
+    [dm, id, myId, person?.fullName, showToast],
   );
 
   const onPressFailed = useCallback(
@@ -193,11 +199,21 @@ export default function DirectMessageScreen() {
           ) : (
             <View style={[styles.closedBar, { paddingBottom: Math.max(insets.bottom, 12) }]} accessibilityRole="text">
               <MaterialIcons name="lock" size={16} color={rally.onSurfaceVariant} />
-              <Text style={styles.closedText}>You can only message friends. This conversation is read-only.</Text>
+              {/* Same wording for unfriended and blocked, so it doesn't reveal who blocked whom */}
+              <Text style={styles.closedText}>You can only message friends you haven&apos;t blocked. This conversation is read-only.</Text>
             </View>
           ))}
       </KeyboardAvoidingView>
 
+      {report && (
+        <ReportSheet
+          {...report}
+          onClose={(toast) => {
+            setReport(null);
+            if (toast) showToast(toast);
+          }}
+        />
+      )}
       {dialog && (
         <Dialog
           {...dialog}

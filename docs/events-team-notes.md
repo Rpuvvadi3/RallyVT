@@ -65,6 +65,7 @@ Events come back in the app's `RallyEvent` shape (`mobile/src/lib/events/types.t
 - Cancelling after the host's cancel deadline: not decided yet. For now it's allowed with a warning.
 
 ## Event chat / Messages
+- **Security:** message text is encrypted at rest, and there's blocking, reporting and a shared send limit. See `docs/security-team-notes.md` (needs `010_security.sql` and `CHAT_ENCRYPTION_KEYS`).
 - Run `npm run db:run -- db/migrations/007_event_chat.sql` once (adds `event_messages` and `event_chat_reads`).
 - Every event has one group chat (`server/src/chat/`, app: `app/events/chat/[id].tsx`, Messages tab: `app/events/messages.tsx`).
 - **Who's in it:** the host + everyone with an RSVP. Cancelling an RSVP removes you. Invited-but-not-accepted can't see it.
