@@ -18,7 +18,7 @@ export interface Landmark {
   longitude: number;
   source: string;
   aliases: string[]; // extra words that find this place in the search box
-  popular?: boolean; // shown as a quick pick before the host searches
+  popular?: boolean; // one of the three shortcuts shown before the host searches (every other place is found by searching)
 }
 
 export const GROUP_LABELS: Record<LandmarkGroup, string> = {
@@ -29,12 +29,12 @@ export const GROUP_LABELS: Record<LandmarkGroup, string> = {
 export const LANDMARKS: Landmark[] = [
   // ---- On campus ----
   { id: 'drillfield', label: 'Drillfield', group: 'campus', latitude: 37.2277829, longitude: -80.4219915, source: 'OSM way 43586074', aliases: ['drill field', 'lawn'], popular: true },
-  { id: 'burruss', label: 'Burruss Hall', group: 'campus', latitude: 37.2290557, longitude: -80.4237199, source: 'OSM relation 1074686', aliases: ['burruss'], popular: true },
-  { id: 'torgersen', label: 'Torgersen Hall (Torg Bridge)', group: 'campus', latitude: 37.2297057, longitude: -80.4201748, source: 'OSM relation 1074689', aliases: ['torg', 'torg bridge', 'torgersen bridge'], popular: true },
+  { id: 'burruss', label: 'Burruss Hall', group: 'campus', latitude: 37.2290557, longitude: -80.4237199, source: 'OSM relation 1074686', aliases: ['burruss'] },
+  { id: 'torgersen', label: 'Torgersen Hall (Torg Bridge)', group: 'campus', latitude: 37.2297057, longitude: -80.4201748, source: 'OSM relation 1074689', aliases: ['torg', 'torg bridge', 'torgersen bridge'] },
   { id: 'newman', label: 'Newman Library', group: 'campus', latitude: 37.2288144, longitude: -80.4194466, source: 'OSM relation 548450', aliases: ['newman', 'library', 'study'], popular: true },
   { id: 'squires', label: 'Squires Student Center', group: 'campus', latitude: 37.2295934, longitude: -80.4179647, source: 'OSM way 32937985', aliases: ['squires', 'student center'], popular: true },
-  { id: 'war-memorial', label: 'War Memorial Hall', group: 'campus', latitude: 37.2262611, longitude: -80.4206256, source: 'OSM way 32954440', aliases: ['war memorial', 'wmh', 'gym', 'rec', 'recreation', 'rec sports'], popular: true },
-  { id: 'lane', label: 'Lane Stadium', group: 'campus', latitude: 37.2198923, longitude: -80.4180039, source: 'OSM way 126711097 (Wikipedia lists 37.22000, -80.41806)', aliases: ['lane', 'football', 'tailgate'], popular: true },
+  { id: 'war-memorial', label: 'War Memorial Hall', group: 'campus', latitude: 37.2262611, longitude: -80.4206256, source: 'OSM way 32954440', aliases: ['war memorial', 'wmh', 'gym', 'rec', 'recreation', 'rec sports'] },
+  { id: 'lane', label: 'Lane Stadium', group: 'campus', latitude: 37.2198923, longitude: -80.4180039, source: 'OSM way 126711097 (Wikipedia lists 37.22000, -80.41806)', aliases: ['lane', 'football', 'tailgate'] },
   { id: 'cassell', label: 'Cassell Coliseum', group: 'campus', latitude: 37.225507, longitude: -80.4189121, source: 'OSM relation 2422983', aliases: ['cassell', 'basketball'] },
   { id: 'mccomas', label: 'McComas Hall', group: 'campus', latitude: 37.2202293, longitude: -80.4226123, source: 'OSM relation 1165680', aliases: ['mccomas'] },
   { id: 'hahn', label: 'Hahn Garden Pavilion', group: 'campus', latitude: 37.2191548, longitude: -80.4241685, source: 'OSM way 425164295', aliases: ['hahn', 'garden', 'horticulture'] },
@@ -57,7 +57,7 @@ export const LANDMARKS: Landmark[] = [
   { id: 'duck-pond', label: 'Duck Pond', group: 'campus', latitude: 37.2261281, longitude: -80.4285877, source: 'OSM relation 315682', aliases: ['duck pond', 'pond'] },
 
   // ---- Around Blacksburg ----
-  { id: 'market-square', label: 'Market Square Park', group: 'blacksburg', latitude: 37.2290151, longitude: -80.4147879, source: 'OSM way 131765527', aliases: ['market square', 'downtown', 'farmers market', 'main street'], popular: true },
+  { id: 'market-square', label: 'Market Square Park', group: 'blacksburg', latitude: 37.2290151, longitude: -80.4147879, source: 'OSM way 131765527', aliases: ['market square', 'downtown', 'farmers market', 'main street'] },
   { id: 'library', label: 'Blacksburg Library', group: 'blacksburg', latitude: 37.2259535, longitude: -80.4125869, source: 'OSM way 33743509', aliases: ['library', 'town library'] },
   { id: 'wong', label: 'Wong Park (Bennett Hill)', group: 'blacksburg', latitude: 37.2341141, longitude: -80.4140893, source: 'OSM way 32515107', aliases: ['wong', 'bennett hill', 'park'] },
   { id: 'smithfield', label: 'Smithfield Plantation', group: 'blacksburg', latitude: 37.2179149, longitude: -80.4320138, source: 'OSM way 1298947248', aliases: ['smithfield', 'historic'] },

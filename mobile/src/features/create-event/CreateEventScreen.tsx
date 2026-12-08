@@ -29,11 +29,14 @@ import { isPast } from '@/lib/events/format';
 import { canManageGroup, describeLinkError, getGroup, linkGroupEvent, setGroupFlash } from '@/lib/groups/api';
 import type { RallyEvent } from '@/lib/events/types';
 
-import { createEvent, updateEvent, type SavedEvent } from './api';
+import { createEvent, linkGroupEvents, updateEvent, type SavedEvent, type SavedSeries } from './api';
 import { DateCalendar } from './DateCalendar';
 import { deleteDraft, fetchDraft, saveDraft } from './draft';
 import {
+  BRING_ITEM_MAX,
+  BRING_MAX,
   BRING_OPTIONS,
+  bringLabel,
   CANCEL_OPTIONS,
   CAPACITY_MAX,
   CATEGORIES,
@@ -42,8 +45,10 @@ import {
   MAX_INVITES,
   TIME_STEP,
   TITLE_MAX,
+  addBringItem,
   addDays,
   buildPayload,
+  canSelectBring,
   clampMinutes,
   formatDate,
   formatDuration,
@@ -69,6 +74,8 @@ import {
   type FormState,
 } from './form';
 import { LocationPicker } from './LocationPicker';
+import { RecurrenceSettings } from './RecurrenceSettings';
+import { RECURRENCE_HORIZON_DAYS, RECURRENCE_MAX_OCCURRENCES, expandOccurrences, timeZoneLabel } from './recurrence';
 import { Card, CardTitle, Chip, FieldError, RoundButton, Star, partStyles, type IconName } from './parts';
 import { MAX_PAGE_WIDTH, shadow, ui } from './theme';
 
@@ -90,13 +97,41 @@ const DATE_CHIPS: { key: DateChip; label: string; icon?: IconName }[] = [
   { key: 'custom', label: 'Custom', icon: 'event' },
 ];
 
-type Banner = { tone: 'error' | 'warn'; text: string };
+type Banner = { tone: 'error' | 'warn'; text: string; action?: { label: string; onPress: () => void } };
 type Phase = 'editing' | 'submitting' | 'published';
 interface Published {
   event: SavedEvent;
+  events: SavedEvent[]; // every date that was created (just the one for an ordinary event)
+  series: SavedSeries | null; // set for a repeating event
   invitedCount: number;
   // True when an earlier attempt of this same request had already gone through (we had shown an uncertain result)
   recovered: boolean;
+}
+
+// One "Recommended to Bring" chip. Suggested and custom items both use it, so selected chips look identical (same text size,
+// weight, colors, height, padding and corners); a custom chip only adds the remove (X) button at its end.
+function BringChip({ label, selected, onToggle, onRemove }: { label: string; selected: boolean; onToggle?: () => void; onRemove?: () => void }) {
+  const content = (
+    <>
+      <MaterialIcons name={selected ? 'check-box' : 'check-box-outline-blank'} size={16} color={selected ? colors.maroon : ui.textMuted} />
+      <Text style={[styles.bringText, selected && styles.bringTextSelected, styles.bringLabel]}>{label}</Text>
+    </>
+  );
+  if (onRemove) {
+    return (
+      <View style={[styles.bringItem, selected && styles.bringItemSelected]}>
+        {content}
+        <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${label}`} hitSlop={8} onPress={onRemove} style={styles.bringRemove}>
+          <MaterialIcons name="highlight-off" size={16} color={colors.maroon} />
+        </Pressable>
+      </View>
+    );
+  }
+  return (
+    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: selected }} onPress={onToggle} style={[styles.bringItem, selected && styles.bringItemSelected]}>
+      {content}
+    </Pressable>
+  );
 }
 
 function TimeBox({
@@ -193,7 +228,13 @@ export default function CreateEventScreen() {
   const [published, setPublished] = useState<Published | null>(null);
   const [needsRetry, setNeedsRetry] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [recurringNote, setRecurringNote] = useState(false);
+  // "Recommended to Bring" > Other: the open text box, what is typed in it, and its message (the items themselves live in the form)
+  // Set when a repeating publish came back incomplete (only some dates were created). Publishing the repeat again would pile duplicates
+  // on top of what exists, so it stays blocked until the host turns Repeat off or leaves this screen.
+  const [partialLock, setPartialLock] = useState(false);
+  const [bringOtherOpen, setBringOtherOpen] = useState(false);
+  const [bringInput, setBringInput] = useState('');
+  const [bringMessage, setBringMessage] = useState('');
 
   // Group Event only: confirm the user can still manage the group before showing the form (the server enforces it again when linking)
   useEffect(() => {
@@ -245,6 +286,7 @@ export default function CreateEventScreen() {
   }
 
   function update(patch: Partial<FormState>) {
+    if ('recurrence' in patch && patch.recurrence === null) setPartialLock(false); // no longer a repeat: nothing left to duplicate
     setForm((current) => ({ ...current, ...patch }));
     setServerFields({});
     setUnknownInvites([]);
@@ -282,7 +324,36 @@ export default function CreateEventScreen() {
   }
 
   function toggleBring(key: string) {
-    update({ bring: form.bring.includes(key) ? form.bring.filter((item) => item !== key) : [...form.bring, key] });
+    setBringMessage('');
+    if (form.bring.includes(key)) {
+      update({ bring: form.bring.filter((item) => item !== key) });
+    } else if (canSelectBring({ bring: form.bring, custom: form.bringCustom })) {
+      update({ bring: [...form.bring, key] });
+    } else {
+      setBringMessage(`You can list up to ${BRING_MAX} items. Remove one to add another.`);
+    }
+  }
+
+  // Adds what was typed under "Other" as a chip (repeats and an 11th item are refused with a message)
+  function addCustomBring() {
+    const result = addBringItem({ bring: form.bring, custom: form.bringCustom }, bringInput);
+    if (result.kind === 'error') {
+      setBringMessage(result.message);
+      return;
+    }
+    setBringMessage('');
+    setBringInput('');
+    update({ bring: result.bring, bringCustom: result.custom });
+  }
+
+  function removeCustomBring(item: string) {
+    setBringMessage('');
+    update({ bringCustom: form.bringCustom.filter((existing) => existing !== item) });
+  }
+
+  function toggleBringOther() {
+    setBringMessage('');
+    setBringOtherOpen((open) => !open);
   }
 
   function addInvite() {
@@ -313,13 +384,15 @@ export default function CreateEventScreen() {
 
   // Links the just-saved event to the group, using the event id the server returned. Retrying this only repeats the link
   // (POST /groups/:id/events, which is safe to repeat); it never calls createEvent again, so no duplicate event can result.
-  async function linkToGroup(eventId: string, title: string) {
+  // A repeating event has several dates: they are all linked in one step, all or none.
+  async function linkToGroup(events: SavedEvent[], title: string) {
     if (!forGroup) return;
     setGroupLink({ state: 'linking' });
     try {
-      await linkGroupEvent(forGroup, eventId);
+      if (events.length > 1) await linkGroupEvents(forGroup, events.map((e) => e.id));
+      else await linkGroupEvent(forGroup, events[0].id);
       setGroupLink({ state: 'linked' });
-      setGroupFlash(`"${title}" was created and added to ${groupGate.name}.`);
+      setGroupFlash(events.length > 1 ? `"${title}" (${events.length} dates) was created and added to ${groupGate.name}.` : `"${title}" was created and added to ${groupGate.name}.`);
       leave(); // back to the group, whose Events list reloads when it comes into view
     } catch (err) {
       const f = describeLinkError(err);
@@ -359,6 +432,10 @@ export default function CreateEventScreen() {
     attempt.current = null;
     uncertainId.current = null;
     setForm(initialForm());
+    setPartialLock(false);
+    setBringOtherOpen(false);
+    setBringInput('');
+    setBringMessage('');
     setDraftRestored(false);
     setShowErrors(false);
     setBanner(null);
@@ -372,7 +449,17 @@ export default function CreateEventScreen() {
     setPhase('editing');
     setPublished(null);
     setCalendarOpen(false);
-    setRecurringNote(false);
+  }
+
+  // What to tell the host when a repeating publish came back incomplete (created = what the server says it made)
+  function partialBanner(created?: number, expected?: number | null): Banner {
+    const made = created === undefined ? 'only some of the dates' : created === 1 ? 'only 1 date' : `${created} dates`;
+    const wanted = expected ? ` instead of ${expected}` : '';
+    return {
+      tone: 'error',
+      text: `Something went wrong: the server created ${made}${wanted}. Don't publish this repeat again yet, because that could create duplicates. Open My Events to see what was created and cancel any leftovers, then turn Repeat off to start over. Your form and draft are kept.`,
+      action: { label: 'Open My Events', onPress: () => router.push('/events/mine') },
+    };
   }
 
   async function publish() {
@@ -405,6 +492,12 @@ export default function CreateEventScreen() {
       return;
     }
 
+    // A repeat that already came back incomplete: sending it again could duplicate what was created. Make them look first.
+    if (working.recurrence && partialLock) {
+      setBanner(partialBanner());
+      return;
+    }
+
     inFlight.current = true;
     setPhase('submitting');
     setBanner(null);
@@ -414,14 +507,14 @@ export default function CreateEventScreen() {
         attempt.current = { fingerprint, id: makeRequestId() };
       }
       const requestId = attempt.current.id;
-      const result = await createEvent(buildPayload(working, requestId));
+      const result = await createEvent(buildPayload(working, requestId), { expectedDates: working.recurrence ? repeatCount : null });
 
       switch (result.kind) {
         case 'created':
           void deleteDraft(); // a published event no longer needs its draft
-          setPublished({ event: result.event, invitedCount: result.invitedCount, recovered: result.replay && uncertainId.current === requestId });
+          setPublished({ event: result.event, events: result.events, series: result.series, invitedCount: result.invitedCount, recovered: result.replay && uncertainId.current === requestId });
           setPhase('published');
-          if (forGroup) void linkToGroup(result.event.id, result.event.title);
+          if (forGroup) void linkToGroup(result.events, result.event.title);
           return;
         case 'invalid':
           setServerFields(result.fields);
@@ -453,6 +546,29 @@ export default function CreateEventScreen() {
             tone: 'warn',
             text: "We couldn't confirm whether your event was published (no response from the server). Tap Retry: it re-sends the same request, so it can't create a duplicate.",
           });
+          break;
+        // A repeating event, and nothing was sent: the form and any draft stay exactly as they are
+        case 'unsupported':
+          attempt.current = null;
+          setBanner({
+            tone: 'error',
+            text: "This server can't publish repeating events yet (it hasn't been updated), so nothing was published. Your event is still here: turn Repeat off to publish a single event, save it as a draft, or try again once the server is updated.",
+          });
+          break;
+        case 'unverified':
+          attempt.current = null;
+          setBanner({
+            tone: 'warn',
+            text: "We couldn't check whether the server can publish repeating events (no connection?), so nothing was published. Your event is still here. Check your connection and tap Publish again.",
+          });
+          break;
+        // The server said "created" but not with the whole series: never call that success, and never retry it automatically
+        case 'partial':
+          attempt.current = null;
+          uncertainId.current = null;
+          setNeedsRetry(false);
+          setPartialLock(true);
+          setBanner(partialBanner(result.created, result.expected));
           break;
       }
       setPhase('editing');
@@ -518,6 +634,10 @@ export default function CreateEventScreen() {
   const clientErrors = editing ? editErrors(new Date()) : validateForm(form, new Date());
   const errors = showErrors ? { ...clientErrors, ...serverFields } : serverFields;
   const times = resolveTimes(form.date, form.startMin, form.endMin);
+  // How many events Publish will create for a repeating event (the same dates the preview lists)
+  const repeatCount = form.recurrence && !editing
+    ? expandOccurrences({ year: form.date.getFullYear(), month: form.date.getMonth(), day: form.date.getDate(), startMin: form.startMin, endMin: form.endMin }, form.recurrence, new Date()).occurrences.length
+    : 0;
   const duration = form.endMin === form.startMin ? null : times.endsAt.getTime() - times.startsAt.getTime();
   const submitting = phase === 'submitting';
   const today = startOfDay(new Date());
@@ -626,7 +746,12 @@ export default function CreateEventScreen() {
 
   // ---- Published ----
   if (phase === 'published' && published) {
-    const { event, invitedCount, recovered } = published;
+    const { event, events, series, invitedCount, recovered } = published;
+    const repeating = series !== null && events.length > 1;
+    const zone = series?.timezone;
+    // Dates are shown in the repeat's own timezone, the same one they were planned in
+    const dayText = (iso: string) => new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(zone ? { timeZone: zone } : {}) });
+    const timeText = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...(zone ? { timeZone: zone } : {}) });
     return (
       <SafeAreaView style={styles.screen} edges={['bottom']}>
         <TopBar title="Create Event" onBack={leave} />
@@ -634,35 +759,54 @@ export default function CreateEventScreen() {
           <View style={styles.page}>
             <View style={[styles.card, styles.successCard]}>
               <MaterialIcons name="check-circle" size={48} color={colors.green} />
-              <Text style={styles.successTitle}>Event published!</Text>
+              <Text style={styles.successTitle}>{repeating ? `${events.length} events published!` : 'Event published!'}</Text>
               {recovered && <Text style={styles.mutedCenter}>Your earlier attempt had already gone through, so nothing was duplicated.</Text>}
               <Text style={styles.successEvent}>{event.title}</Text>
+              {repeating ? (
+                <>
+                  <Text style={styles.mutedCenter}>
+                    {dayText(events[0].starts_at)} to {dayText(events[events.length - 1].starts_at)} · {timeText(event.starts_at)} · {event.location_name}
+                  </Text>
+                  <Text style={styles.mutedCenter}>Each date is its own event with its own sign-ups, capacity and waitlist.</Text>
+                  <View style={styles.dateList} accessibilityLabel="The dates that were created">
+                    {events.slice(0, 6).map((e, i) => (
+                      <Text key={e.id} style={styles.dateListItem}>
+                        {i + 1}. {dayText(e.starts_at)} · {timeText(e.starts_at)}
+                      </Text>
+                    ))}
+                    {events.length > 6 && <Text style={styles.dateListItem}>…and {events.length - 6} more</Text>}
+                  </View>
+                  {series?.stoppedBy === 'horizon' && <Text style={styles.mutedCenter}>Dates are limited to the next {RECURRENCE_HORIZON_DAYS} days, so the repeat stops here.</Text>}
+                  {series?.stoppedBy === 'max' && <Text style={styles.mutedCenter}>A repeat is limited to {RECURRENCE_MAX_OCCURRENCES} dates, so it stops here.</Text>}
+                </>
+              ) : (
+                <Text style={styles.mutedCenter}>
+                  {new Date(event.starts_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                  {' · '}
+                  {event.location_name}
+                </Text>
+              )}
               <Text style={styles.mutedCenter}>
-                {new Date(event.starts_at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
-                {' · '}
-                {event.location_name}
+                {event.visibility === 'public' ? 'Public event' : `Invite-only · ${invitedCount} ${invitedCount === 1 ? 'person' : 'people'} invited${repeating ? ' to every date' : ''}`}
               </Text>
-              <Text style={styles.mutedCenter}>
-                {event.visibility === 'public' ? 'Public event' : `Invite-only · ${invitedCount} ${invitedCount === 1 ? 'person' : 'people'} invited`}
-              </Text>
-              <Text style={styles.idText}>Event id: {event.id}</Text>
+              <Text style={styles.idText}>{repeating ? `Series id: ${series?.id}` : `Event id: ${event.id}`}</Text>
               {forGroup && groupLink?.state === 'linking' && (
                 <View style={styles.groupNotice}>
                   <ActivityIndicator color={colors.maroon} />
-                  <Text style={styles.groupNoticeText}>Adding it to {groupGate.name}…</Text>
+                  <Text style={styles.groupNoticeText}>{repeating ? `Adding all ${events.length} dates to ${groupGate.name}…` : `Adding it to ${groupGate.name}…`}</Text>
                 </View>
               )}
               {forGroup && groupLink?.state === 'failed' && (
                 <View style={[styles.groupNotice, { flexDirection: 'column', alignItems: 'stretch' }]} accessibilityRole="alert">
                   <Text style={styles.groupNoticeText}>
-                    Your event was saved and is published, but it isn&apos;t in {groupGate.name} yet. {groupLink.message}
+                    {repeating ? `Your ${events.length} events were saved and are published, but they aren't in ${groupGate.name} yet.` : `Your event was saved and is published, but it isn't in ${groupGate.name} yet.`} {groupLink.message}
                   </Text>
                   {groupLink.retryable && (
-                    <Pressable accessibilityRole="button" accessibilityLabel="Retry linking to the group" style={styles.primaryButton} onPress={() => linkToGroup(event.id, event.title)}>
+                    <Pressable accessibilityRole="button" accessibilityLabel="Retry linking to the group" style={styles.primaryButton} onPress={() => linkToGroup(events, event.title)}>
                       <Text style={styles.primaryButtonText}>Retry linking</Text>
                     </Pressable>
                   )}
-                  <Text style={styles.mutedCenter}>Retrying only adds this same event to the group. It won&apos;t create another one.</Text>
+                  <Text style={styles.mutedCenter}>{repeating ? "Retrying only adds these same events to the group. It won't create any more." : "Retrying only adds this same event to the group. It won't create another one."}</Text>
                 </View>
               )}
               {!forGroup && (
@@ -849,28 +993,27 @@ export default function CreateEventScreen() {
                     Total Duration: <Text style={partStyles.noteStrong}>{duration === null ? '—' : formatDuration(duration)}</Text>
                   </Text>
                 </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Add recurring (coming soon)"
-                  accessibilityState={{ expanded: recurringNote }}
-                  onPress={() => setRecurringNote((open) => !open)}
-                  style={styles.recurringButton}>
-                  <Text style={styles.recurringText}>+ Add recurring</Text>
-                  <View style={styles.soonBadge}>
-                    <Text style={styles.soonText}>SOON</Text>
-                  </View>
-                </Pressable>
               </View>
-              {recurringNote && (
-                <View style={styles.recurringNote}>
-                  <MaterialIcons name="info-outline" size={16} color={colors.orange} />
-                  <Text style={styles.recurringNoteText}>
-                    Recurring events aren&apos;t supported yet, so nothing is repeated or saved as a series. For now, create each date as its own event.
-                  </Text>
-                </View>
-              )}
+              <RecurrenceSettings
+                date={form.date}
+                startMin={form.startMin}
+                endMin={form.endMin}
+                rule={form.recurrence}
+                onChange={(recurrence) => update({ recurrence })}
+                today={today}
+                now={new Date()}
+                disabledReason={
+                  editing
+                    ? "Repeats can't be changed while editing. Edit each date on its own."
+                    : form.liveNow
+                      ? "Repeating isn't available for Happening Right Now events."
+                      : undefined
+                }
+              />
+              <FieldError message={serverFields.recurrence} />
               <Text style={partStyles.noteText}>
-                {form.liveNow ? 'Starts the moment you publish; set when it ends. ' : ''}Times use this device&apos;s timezone.
+                {form.liveNow ? 'Starts the moment you publish; set when it ends. ' : ''}
+                {form.recurrence ? `Times use ${timeZoneLabel(form.recurrence.timezone)}.` : "Times use this device's timezone."}
               </Text>
               <FieldError message={errors.startsAt} />
               <FieldError message={errors.endsAt} />
@@ -1130,21 +1273,62 @@ export default function CreateEventScreen() {
                 <Text style={partStyles.sectionLabel}>Recommended to Bring:</Text>
               </View>
               <View style={styles.bringRow}>
-                {BRING_OPTIONS.map((option) => {
-                  const selected = form.bring.includes(option.key);
-                  return (
-                    <Pressable
-                      key={option.key}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: selected }}
-                      onPress={() => toggleBring(option.key)}
-                      style={[styles.bringItem, selected && styles.bringItemSelected]}>
-                      <MaterialIcons name={selected ? 'check-box' : 'check-box-outline-blank'} size={16} color={selected ? colors.maroon : ui.textMuted} />
-                      <Text style={[styles.bringText, selected && styles.bringTextSelected]}>{option.label}</Text>
-                    </Pressable>
-                  );
-                })}
+                {BRING_OPTIONS.map((option) => (
+                  <BringChip key={option.key} label={option.label} selected={form.bring.includes(option.key)} onToggle={() => toggleBring(option.key)} />
+                ))}
+
+                {/* Items typed under "Other": the same chip, plus a remove (X) button. The text is shown capitalized; the saved text is unchanged. */}
+                {form.bringCustom.map((item) => (
+                  <BringChip key={item} label={bringLabel(item)} selected onRemove={() => removeCustomBring(item)} />
+                ))}
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Other: add your own item"
+                  accessibilityState={{ expanded: bringOtherOpen }}
+                  onPress={toggleBringOther}
+                  style={[styles.bringItem, styles.bringOther, bringOtherOpen && styles.bringItemSelected]}>
+                  <MaterialIcons name={bringOtherOpen ? 'expand-less' : 'add'} size={16} color={colors.maroon} />
+                  <Text style={[styles.bringText, styles.bringOtherText]}>Other</Text>
+                </Pressable>
               </View>
+
+              {bringOtherOpen && (
+                <View style={styles.bringOtherBox}>
+                  <View style={styles.inviteInputRow}>
+                    <TextInput
+                      style={[styles.input, styles.smallInput, partStyles.flex]}
+                      accessibilityLabel="Add an item to bring"
+                      placeholder="e.g., Yoga mat, Snacks, Soccer cleats"
+                      placeholderTextColor={ui.textMuted}
+                      maxLength={BRING_ITEM_MAX}
+                      autoCorrect={false}
+                      returnKeyType="done"
+                      submitBehavior="submit"
+                      value={bringInput}
+                      onChangeText={(value) => {
+                        setBringMessage('');
+                        setBringInput(value);
+                      }}
+                      onSubmitEditing={addCustomBring}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Add item"
+                      accessibilityState={{ disabled: bringInput.trim() === '' }}
+                      disabled={bringInput.trim() === ''}
+                      style={[styles.addButton, bringInput.trim() === '' && partStyles.disabled]}
+                      onPress={addCustomBring}>
+                      <Text style={styles.addButtonText}>+ Add</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )}
+              <FieldError message={bringMessage} />
+              <FieldError message={errors.bringItems} />
+              <Text style={partStyles.noteText}>
+                {form.bring.length + form.bringCustom.length} of {BRING_MAX} items. Tap a suggestion, or use Other to add your own.
+              </Text>
             </Card>
 
             <View style={styles.utProsim}>
@@ -1162,7 +1346,14 @@ export default function CreateEventScreen() {
             {banner && (
               <View style={[styles.banner, banner.tone === 'warn' ? styles.bannerWarn : styles.bannerError]} accessibilityLiveRegion="polite">
                 <MaterialIcons name={banner.tone === 'warn' ? 'info-outline' : 'error-outline'} size={18} color={banner.tone === 'warn' ? colors.orange : colors.red} />
-                <Text style={styles.bannerText}>{banner.text}</Text>
+                <View style={partStyles.flex}>
+                  <Text style={styles.bannerText}>{banner.text}</Text>
+                  {banner.action && (
+                    <Pressable accessibilityRole="button" onPress={banner.action.onPress} style={styles.bannerActionButton}>
+                      <Text style={styles.bannerAction}>{banner.action.label}</Text>
+                    </Pressable>
+                  )}
+                </View>
               </View>
             )}
             {editing ? (
@@ -1193,13 +1384,18 @@ export default function CreateEventScreen() {
             <>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={needsRetry ? 'Retry publishing event' : 'Publish event to campus'}
+              accessibilityLabel={needsRetry ? 'Retry publishing event' : repeatCount > 1 ? `Publish ${repeatCount} events to campus` : 'Publish event to campus'}
               accessibilityState={{ disabled: submitting, busy: submitting }}
               disabled={submitting}
               onPress={publish}
               style={[styles.publishButton, submitting && styles.publishButtonBusy]}>
               {submitting ? (
                 <ActivityIndicator color={colors.white} />
+              ) : repeatCount > 1 && !needsRetry ? (
+                <>
+                  <MaterialIcons name="event-repeat" size={20} color={colors.white} />
+                  <Text style={styles.publishText}>{`Publish ${repeatCount} Events to Campus`}</Text>
+                </>
               ) : (
                 <>
                   <MaterialIcons name={needsRetry ? 'refresh' : 'rocket-launch'} size={20} color={colors.white} />
@@ -1244,6 +1440,8 @@ const styles = StyleSheet.create({
   cancelText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 13, color: ui.textMuted },
 
   groupNotice: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, backgroundColor: ui.warnBackground },
+  dateList: { alignSelf: 'stretch', gap: 2, padding: 10, borderRadius: 12, backgroundColor: ui.surfaceMuted },
+  dateListItem: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, lineHeight: 17, color: ui.text },
   groupNoticeText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, lineHeight: 17, color: ui.text },
   draftBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 10, borderRadius: 12, backgroundColor: ui.warnBackground },
   draftText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, lineHeight: 15, color: ui.text },
@@ -1297,12 +1495,6 @@ const styles = StyleSheet.create({
   durationRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   durationLeft: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
   greenDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: ui.success },
-  recurringButton: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingLeft: 8 },
-  recurringText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 11, color: colors.orange },
-  soonBadge: { backgroundColor: ui.secondaryFixed, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 },
-  soonText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 8, letterSpacing: 0.5, color: '#743500' },
-  recurringNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 12, backgroundColor: ui.warnBackground },
-  recurringNoteText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, lineHeight: 15, color: ui.text },
 
   waitlistRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: ui.surfaceSubtle },
   waitlistTitle: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 14, color: ui.text },
@@ -1326,10 +1518,15 @@ const styles = StyleSheet.create({
   inviteChipText: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 11, color: colors.maroonDark },
 
   bringRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  bringItem: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 8, borderRadius: 8, backgroundColor: ui.surfaceSubtle },
+  bringItem: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, maxWidth: '100%', paddingHorizontal: 8, borderRadius: 8, backgroundColor: ui.surfaceSubtle },
+  bringLabel: { flexShrink: 1 }, // a long name wraps inside its chip instead of running off a narrow screen
+  bringRemove: { alignItems: 'center', justifyContent: 'center', marginLeft: 2 },
   bringItemSelected: { backgroundColor: ui.surfaceHigh },
   bringText: { fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 11, color: ui.textMuted },
   bringTextSelected: { fontFamily: 'PlusJakartaSans_700Bold', color: colors.maroon },
+  bringOther: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.maroon, backgroundColor: 'transparent' },
+  bringOtherText: { fontFamily: 'PlusJakartaSans_700Bold', color: colors.maroon },
+  bringOtherBox: { gap: 6 },
 
   utProsim: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12, backgroundColor: colors.maroonTint },
   utProsimText: { flex: 1, fontFamily: 'PlusJakartaSans_400Regular', fontSize: 12, lineHeight: 16, color: ui.text },
@@ -1339,6 +1536,8 @@ const styles = StyleSheet.create({
   banner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 12 },
   bannerError: { backgroundColor: ui.errorBackground },
   bannerWarn: { backgroundColor: ui.warnBackground },
+  bannerActionButton: { alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' },
+  bannerAction: { fontFamily: 'PlusJakartaSans_700Bold', fontSize: 12, color: colors.maroon, textDecorationLine: 'underline' },
   bannerText: { flex: 1, fontFamily: 'PlusJakartaSans_600SemiBold', fontSize: 12, lineHeight: 16, color: ui.text },
   publishButton: { minHeight: 48, borderRadius: 12, backgroundColor: colors.maroonDark, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, boxShadow: '0px 4px 12px rgba(103, 2, 43, 0.25)' },
   publishButtonBusy: { opacity: 0.8 },

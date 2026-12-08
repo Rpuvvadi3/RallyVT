@@ -5,6 +5,7 @@ const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { eventSql } = require('./browse-routes');
 const { scoreEvent, pickTop, distanceMeters, isCandidate } = require('./recommend');
+const { nextPerSeries } = require('./series-view');
 
 const { EVENT_SELECT, END_TIME, toEvent } = eventSql;
 
@@ -23,7 +24,8 @@ async function loadCandidates(userId) {
        AND COALESCE(e.rsvp_deadline, ${END_TIME}) > now()`,
     [userId]
   );
-  return rows.map((row) => toEvent(row, userId)).filter(isCandidate);
+  // A repeating event is one suggestion (its next date), not one per date
+  return nextPerSeries(rows.map((row) => toEvent(row, userId)).filter(isCandidate));
 }
 
 // What the user's profile and history say they like (the context shape is described in recommend.js)

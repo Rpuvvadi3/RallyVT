@@ -2,11 +2,14 @@
 // so they are easy to test. Everything restored is validated, because a draft can be days old and was written by an
 // older version of the app: a bad or outdated draft must never crash the screen or put nonsense in the form.
 import {
+  BRING_MAX,
   BRING_OPTIONS,
   CANCEL_OPTIONS,
   CATEGORIES,
   REMINDER_OPTIONS,
   RSVP_OPTIONS,
+  bringKey,
+  cleanBringItem,
   initialForm,
   isValidInvite,
   normalizeInvite,
@@ -16,6 +19,7 @@ import {
   type FormState,
   type PlaceChoice,
 } from './form';
+import { restoreRecurrence, serializeRecurrence } from './recurrence';
 
 export const DRAFT_VERSION = 1;
 
@@ -44,6 +48,8 @@ export function serializeForm(form: FormState): Record<string, unknown> {
     invites: form.invites,
     description: form.description,
     bring: form.bring,
+    bringCustom: form.bringCustom,
+    recurrence: serializeRecurrence(form.recurrence),
     rsvpOption: form.rsvpOption === 'keep' ? 'default' : form.rsvpOption,
     cancelOption: form.cancelOption === 'keep' ? 'default' : form.cancelOption,
   };
@@ -69,6 +75,22 @@ function restorePlace(value: unknown): PlaceChoice | null {
   };
 }
 
+function restoreBringCustom(value: unknown, selectedPresets: string[]): string[] {
+  if (!Array.isArray(value)) return [];
+  const taken = new Set(BRING_OPTIONS.filter((option) => selectedPresets.includes(option.key)).map((option) => bringKey(option.label)));
+  const items: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const item = cleanBringItem(entry);
+    const key = item ? bringKey(item) : '';
+    if (!item || taken.has(key)) continue;
+    taken.add(key);
+    items.push(item);
+    if (selectedPresets.length + items.length >= BRING_MAX) break;
+  }
+  return items;
+}
+
 // Returns the restored form plus an optional note for the host, or null if the saved data is unusable.
 export function restoreForm(data: unknown, now: Date = new Date()): { form: FormState; note: string | null } | null {
   if (!isObject(data) || data.v !== DRAFT_VERSION) return null;
@@ -90,6 +112,9 @@ export function restoreForm(data: unknown, now: Date = new Date()): { form: Form
     ? [...new Set(data.invites.filter((item): item is string => typeof item === 'string').map(normalizeInvite).filter(isValidInvite))].slice(0, 50)
     : [];
   next.bring = Array.isArray(data.bring) ? BRING_OPTIONS.filter((option) => (data.bring as unknown[]).includes(option.key)).map((option) => option.key) : [];
+  // Custom "Other" items (absent in drafts saved before this existed): cleaned again, repeats and look-alikes of a selected
+  // suggestion dropped, and no more than BRING_MAX items in total
+  next.bringCustom = restoreBringCustom(data.bringCustom, next.bring);
   next.rsvpOption = RSVP_OPTIONS.some((option) => option.key === data.rsvpOption) ? (data.rsvpOption as FormState['rsvpOption']) : 'default';
   next.cancelOption = CANCEL_OPTIONS.some((option) => option.key === data.cancelOption) ? (data.cancelOption as FormState['cancelOption']) : 'default';
 
@@ -110,7 +135,11 @@ export function restoreForm(data: unknown, now: Date = new Date()): { form: Form
     }
   }
 
-  // "Happening Right Now" starts again from the current minute (its saved time would be stale)
+  // Repeat setting (absent in drafts saved before this existed). Read after the schedule so a weekly repeat can default to the
+  // restored start day. Anything unusable is replaced by a safe value.
+  next.recurrence = restoreRecurrence(data.recurrence, { year: next.date.getFullYear(), month: next.date.getMonth(), day: next.date.getDate() });
+
+  // "Happening Right Now" starts again from the current minute (its saved time would be stale); it never repeats
   if (data.liveNow === true) Object.assign(next, startLiveNow(next, now));
   return { form: next, note };
 }

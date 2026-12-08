@@ -6,6 +6,7 @@ const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { notifyParticipants } = require('../notifications/notify');
 const { validateEvent, startIsPast } = require('./validate');
+const { bringItemsOf } = require('./bring');
 const { inLine, countHeld, settleWaitlist, useOffer, removeOfferCard } = require('./waitlist');
 const { classYearLabel, PERSON_COLUMNS, toPerson, friendIdsSql } = require('../people');
 
@@ -17,7 +18,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // One row per event with the host's details, counts, and the current user's relationship to it.
 // $1 is always the current user's id.
 const EVENT_SELECT = `
-  SELECT e.id, e.title, e.description, e.category, e.tags, e.cover_image_url, e.starts_at, e.ends_at,
+  SELECT e.id, e.title, e.description, e.category, e.tags, e.bring_items, e.series_id, e.series_index, ser.rule->>'frequency' AS series_frequency, e.cover_image_url, e.starts_at, e.ends_at,
          e.rsvp_deadline, e.cancel_deadline, e.location_name, e.location_details, e.latitude, e.longitude,
          e.capacity, e.waitlist_enabled, e.reminders, e.visibility, e.status, e.host_id,
          COALESCE(hp.full_name, NULLIF(TRIM(CONCAT_WS(' ', hu.first_name, hu.last_name)), ''), split_part(hu.email, '@', 1)) AS host_name,
@@ -47,7 +48,8 @@ const EVENT_SELECT = `
           ) fg) AS friends_going
   FROM events e
   JOIN users hu ON hu.id = e.host_id
-  LEFT JOIN profiles hp ON hp.user_id = e.host_id`;
+  LEFT JOIN profiles hp ON hp.user_id = e.host_id
+  LEFT JOIN event_series ser ON ser.id = e.series_id`;
 
 // The current user may see this event: public, or they host it, are invited, or are going
 const CAN_SEE = `(e.visibility = 'public' OR e.host_id = $1
@@ -66,6 +68,10 @@ function toEvent(row, userId) {
     description: row.description,
     category: row.category,
     tags: row.tags,
+    bringItems: bringItemsOf(row), // Recommended to Bring: the saved list, or (older events) the one kept as bring- tags
+    seriesId: row.series_id, // set when this is one date of a repeating event (null otherwise)
+    seriesIndex: row.series_index, // which date of the series it is: 0 = the first
+    seriesFrequency: row.series_frequency, // 'daily', 'weekly' or 'monthly' for a repeating event (null otherwise)
     coverImageUrl: row.cover_image_url,
     startsAt: row.starts_at,
     endsAt: row.ends_at,
@@ -344,7 +350,9 @@ function describeChanges(before, after) {
     changes.push('deadlines');
   }
   if ((before.description || null) !== after.description) changes.push('description');
-  if (before.category !== after.category || [...before.tags].sort().join() !== [...after.tags].sort().join()) changes.push('details');
+  const sameList = (a, b) => [...a].sort().join('\n') === [...b].sort().join('\n');
+  const bringChanged = after.bringItems !== undefined && !sameList(bringItemsOf(before), after.bringItems);
+  if (before.category !== after.category || !sameList(before.tags, after.tags) || bringChanged) changes.push('details');
   return changes;
 }
 
@@ -407,13 +415,14 @@ router.patch('/:id', (req, res) => {
                 cancel_deadline = CASE WHEN $13::boolean THEN $15::timestamptz ELSE cancel_deadline END,
                 waitlist_enabled = COALESCE($16::boolean, waitlist_enabled),
                 reminders = COALESCE($17::text, reminders),
+                bring_items = COALESCE($18::text[], bring_items),
                 updated_at = now()
          WHERE id = $1`,
         [
           event.id, value.title, value.description, value.category, value.tags, value.startsAt, value.endsAt,
           value.locationName, value.locationDetails, value.latitude, value.longitude, value.capacity,
           value.deadlinesProvided, value.rsvpDeadline, value.cancelDeadline,
-          value.waitlistEnabled ?? null, value.reminders ?? null,
+          value.waitlistEnabled ?? null, value.reminders ?? null, value.bringItems ?? null,
         ]
       );
       return null;
