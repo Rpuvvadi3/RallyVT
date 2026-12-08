@@ -101,10 +101,17 @@ export function listMessages(id: string, { after, before, limit }: { after?: num
   return apiJson<MessagePage>(`/groups/${id}/messages${qs ? `?${qs}` : ''}`);
 }
 
-// clientId makes a retry safe: the server returns the original message instead of posting it twice
-export function sendMessage(id: string, body: string, clientId: string) {
-  return apiJson<{ message: ChatMessage; duplicate?: true }>(`/groups/${id}/messages`, { method: 'POST', body: { body, clientId } });
+// clientId makes a retry safe: the server returns the original message instead of posting it twice.
+// If the text may be hurtful, the server answers 422 with code FLAGGED_CODE and saves nothing; send the same message again
+// with confirmed: true ("Send anyway") to post it.
+export function sendMessage(id: string, body: string, clientId: string, confirmed = false) {
+  return apiJson<{ message: ChatMessage; duplicate?: true }>(`/groups/${id}/messages`, {
+    method: 'POST',
+    body: confirmed ? { body, clientId, confirmed: true } : { body, clientId },
+  });
 }
+
+export { FLAGGED_CODE, FLAGGED_PROMPT, isFlaggedLanguage } from './flagged';
 
 // A random UUID v4 that works on phones (Hermes has no crypto.randomUUID), and on web
 export function newClientId(): string {

@@ -277,3 +277,128 @@ test('existing Groups endpoints are unaffected (details, members, mine, search)'
   assert.deepEqual((await call('GET', '/groups/mine', b)).body.groups.map((g) => g.id), [gid]);
   assert.deepEqual((await call('GET', '/groups?q=chat', b)).body.groups.map((g) => g.id), [gid]);
 });
+
+// ---- Language warning (src/moderation.js): a flagged message is held back until the sender confirms ----------------------
+const FLAGGED = 'what the fuck';
+const sendConfirmed = (gid, user, body, clientId = uid(), confirmed = true) => call('POST', `/groups/${gid}/messages`, user, { body, clientId, confirmed });
+
+test('a flagged message gets a friendly 422 and is NOT saved', real, async () => {
+  const { a, b, gid } = await pair();
+  const res = await send(gid, a, FLAGGED);
+  assert.equal(res.status, 422);
+  assert.equal(res.body.code, 'flagged-language');
+  assert.equal(res.body.error, 'This message may contain language that could be hurtful. Would you like to edit it before sending?');
+  assert.equal(res.body.message, undefined, 'no message is returned');
+  assert.equal(await storedCount(gid), 0, 'nothing in the database');
+  assert.deepEqual(bodies(await read(gid, b)), [], 'the other member sees nothing');
+  assert.equal((await read(gid, b)).body.lastSeq, null, 'the polling cursor did not move');
+});
+
+test('clean messages (and look-alike words) are unaffected', real, async () => {
+  const { a, gid } = await pair();
+  for (const text of ['See you at the class on Tuesday', 'Please assess the passage', 'hello team']) {
+    const res = await send(gid, a, text);
+    assert.equal(res.status, 201, text);
+    assert.equal(res.body.duplicate, undefined);
+  }
+  assert.equal(await storedCount(gid), 3);
+});
+
+test('"Send anyway": the same draft resent with confirmed:true is saved once, as the sender, in order', real, async () => {
+  const { a, b, gid } = await pair();
+  await send(gid, b, 'before');
+  const clientId = uid();
+  assert.equal((await send(gid, a, FLAGGED, clientId)).status, 422);
+  const ok = await sendConfirmed(gid, a, FLAGGED, clientId);
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.message.body, FLAGGED);
+  assert.equal(ok.body.message.mine, true);
+  assert.equal(ok.body.message.sender.id, a.id);
+  assert.deepEqual(bodies(await read(gid, b)), ['before', FLAGGED]);
+  assert.equal(await storedCount(gid), 2);
+});
+
+test('duplicates: repeating a confirmed send, or retrying a saved flagged message, never posts it twice', real, async () => {
+  const { a, gid } = await pair();
+  const clientId = uid();
+  const first = await sendConfirmed(gid, a, FLAGGED, clientId);
+  assert.equal(first.status, 201);
+  const again = await sendConfirmed(gid, a, FLAGGED, clientId);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.duplicate, true);
+  assert.equal(again.body.message.id, first.body.message.id);
+  // the app lost the answer and retried WITHOUT the confirmation: the saved message is returned, not a warning
+  const unconfirmedRetry = await send(gid, a, FLAGGED, clientId);
+  assert.equal(unconfirmedRetry.status, 200);
+  assert.equal(unconfirmedRetry.body.duplicate, true);
+  assert.equal(unconfirmedRetry.body.message.id, first.body.message.id);
+  assert.equal(await storedCount(gid), 1);
+});
+
+test('two simultaneous confirmed sends of the same message save one', real, async () => {
+  const { a, gid } = await pair();
+  const clientId = uid();
+  const results = await Promise.all([sendConfirmed(gid, a, FLAGGED, clientId), sendConfirmed(gid, a, FLAGGED, clientId)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 201]);
+  assert.equal(await storedCount(gid), 1);
+});
+
+test('only a real boolean true confirms: "true", 1 and missing do not', real, async () => {
+  const { a, gid } = await pair();
+  for (const confirmed of ['true', 1, 'yes', null, false, undefined]) {
+    const res = await call('POST', `/groups/${gid}/messages`, a, { body: FLAGGED, clientId: uid(), ...(confirmed === undefined ? {} : { confirmed }) });
+    assert.equal(res.status, 422, String(confirmed));
+  }
+  assert.equal(await storedCount(gid), 0);
+});
+
+test('confirming does not bypass the other rules: membership, empty text, length, clientId', real, async () => {
+  const { a, gid } = await pair();
+  const outsider = await newUser();
+  const denied = await sendConfirmed(gid, outsider, FLAGGED);
+  assert.equal(denied.status, 403, 'a non-member is refused (and is not told the text was flagged)');
+  assert.equal(denied.body.code, 'not-a-member');
+  assert.equal((await send(gid, outsider, FLAGGED)).status, 403, 'unconfirmed outsiders get 403, not 422');
+  assert.equal((await sendConfirmed(gid, a, '   ')).status, 400);
+  assert.equal((await sendConfirmed(gid, a, 'shit '.repeat(300))).status, 400, 'too long');
+  assert.equal((await call('POST', `/groups/${gid}/messages`, a, { body: FLAGGED, clientId: 'nope', confirmed: true })).status, 400);
+  assert.equal(await storedCount(gid), 0);
+});
+
+test('a member who left cannot use "Send anyway" either', real, async () => {
+  const { b, gid } = await pair();
+  await call('POST', `/groups/${gid}/leave`, b);
+  assert.equal((await sendConfirmed(gid, b, FLAGGED)).status, 403);
+  assert.equal((await send(gid, b, FLAGGED)).status, 403);
+  assert.equal(await storedCount(gid), 0);
+});
+
+test('a flagged attempt leaves later chat working: polling and history see only what was sent', real, async () => {
+  const { a, b, gid } = await pair();
+  const m1 = await send(gid, a, 'one');
+  await send(gid, b, FLAGGED); // held back
+  const m2 = await send(gid, b, 'two');
+  const polled = await read(gid, a, `?after=${m1.body.message.seq}`);
+  assert.deepEqual(bodies(polled), ['two']);
+  assert.equal(polled.body.lastSeq, m2.body.message.seq);
+  assert.deepEqual(bodies(await read(gid, a)), ['one', 'two']);
+});
+
+test('the warning is a JSON 422 with exactly the fields the app reads (status, code, error), distinct from a real failure', real, async () => {
+  const { a, gid } = await pair();
+  const res = await fetch(`${base}/groups/${gid}/messages`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${a.token}` },
+    body: JSON.stringify({ body: 'This is shit', clientId: uid() }),
+  });
+  assert.equal(res.status, 422);
+  assert.match(res.headers.get('content-type'), /application\/json/);
+  assert.deepEqual(await res.json(), {
+    code: 'flagged-language',
+    error: 'This message may contain language that could be hurtful. Would you like to edit it before sending?',
+  });
+  // real failures keep their own statuses, so the app can tell them apart from the warning
+  assert.equal((await send(gid, a, '')).status, 400);
+  assert.equal((await send(uid(), a, 'hi')).status, 404);
+  assert.equal(await storedCount(gid), 0);
+});
