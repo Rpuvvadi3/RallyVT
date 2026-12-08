@@ -1,9 +1,10 @@
 // One live connection to the server for the whole app (Socket.IO). It only receives updates;
 // sending goes through the REST API. Reconnects on its own and reads the latest login token each time.
+import { router } from 'expo-router';
 import { io, type Socket } from 'socket.io-client';
 
 import { API_URL } from '@/constants/colors';
-import { getSessionToken } from '@/lib/auth/session';
+import { clearSession, getSessionToken } from '@/lib/auth/session';
 
 import type { DirectMessage } from '@/lib/dms/types';
 
@@ -15,6 +16,8 @@ export type ChatServerEvents = {
   'chat:deleted': (payload: { eventId: string; messageId: string }) => void;
   'dm:message': (message: DirectMessage) => void;
   'dm:deleted': (payload: { messageId: string; senderId: string; recipientId: string }) => void;
+  // "Log out of all devices" was used somewhere: this device's login no longer works
+  'session:revoked': () => void;
 };
 
 let socket: Socket<ChatServerEvents> | null = null;
@@ -27,6 +30,10 @@ export function getChatSocket(): Socket<ChatServerEvents> {
       auth: (cb) => {
         getSessionToken().then((token) => cb({ token: token ?? '' }));
       },
+    });
+    socket.on('session:revoked', () => {
+      disconnectChatSocket();
+      clearSession().finally(() => router.replace('/auth'));
     });
   }
   return socket;

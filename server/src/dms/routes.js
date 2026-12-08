@@ -6,15 +6,21 @@
 //   POST   /dms/:id/read                            marks the conversation read up to now
 //   DELETE /dms/:id/messages/:messageId             your own messages only; leaves a "Message deleted" line
 //
-// Rules: you can start a conversation and send messages only while you're accepted friends. If either person
-// unfriends the other, both keep the history but the conversation becomes read-only.
+// Rules: you can start a conversation and send messages only while you're accepted friends and neither of you has
+// blocked the other. If either person unfriends or blocks, both keep the history but the conversation becomes read-only.
+// Message text is encrypted at rest (security/crypto.js).
 // Live updates go out over the event chat socket (chat/socket.js) as 'dm:message' and 'dm:deleted'.
+const crypto = require('crypto');
 const express = require('express');
 const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { PERSON_COLUMNS, toPerson } = require('../people');
 const { uuidParam } = require('../route-helpers');
 const { emitToUsers } = require('../chat/socket');
+const { readBody, sealBody } = require('../security/crypto');
+const { chatSends, RATE_LIMITED } = require('../security/rate-limit');
+const { BLOCKED } = require('../security/blocks');
+const { auditReq } = require('../security/audit');
 
 const MAX_LENGTH = 2000;
 const PAGE_SIZE = 50;
@@ -24,24 +30,15 @@ const NOT_FRIENDS = { error: 'You can only message your friends.', code: 'not-fr
 
 function sendError(res, err, what) {
   console.error(`${what} failed:`, err.code || '', err.message);
-  if (err.code === '42P01') return res.status(503).json({ error: 'Direct messages are not set up yet.' });
+  // 42P01 = missing table, 42703 = missing column: a migration (008 or 010) hasn't been run yet
+  if (err.code === '42P01' || err.code === '42703') return res.status(503).json({ error: 'Direct messages are not set up yet.' });
   return res.status(500).json({ error: 'Something went wrong. Please try again.' });
 }
 
-// Basic flood protection: at most 10 messages per 10 seconds per person (kept in memory)
-const recentSends = new Map();
-function tooFast(userId) {
-  const now = Date.now();
-  const times = (recentSends.get(userId) || []).filter((t) => now - t < 10_000);
-  const limited = times.length >= 10;
-  if (!limited) times.push(now);
-  recentSends.set(userId, times);
-  return limited;
-}
-
-// One message row; needs dm_messages as m joined to its dm_threads row as t
+// One message row; needs dm_messages as m joined to its dm_threads row as t.
+// The text is stored encrypted in body_enc (security/crypto.js); body only holds old rows the backfill hasn't reached.
 const MESSAGE_SELECT = `
-  SELECT m.id, m.sender_id, m.body, m.created_at, m.deleted_at,
+  SELECT m.id, m.thread_id, m.sender_id, m.body, m.body_enc, m.created_at, m.deleted_at,
          CASE WHEN m.sender_id = t.user_a THEN t.user_b ELSE t.user_a END AS recipient_id
   FROM dm_messages m
   JOIN dm_threads t ON t.id = m.thread_id`;
@@ -53,14 +50,15 @@ function toMessage(row) {
     id: row.id,
     senderId: row.sender_id,
     recipientId: row.recipient_id,
-    body: deleted ? null : row.body,
+    body: deleted ? null : readBody(row, 'dm_messages', row.thread_id, row.id),
     createdAt: row.created_at,
     deleted,
   };
 }
 
-// The other person, whether you're friends, and your thread with them (if any messages exist yet).
-// null when they don't exist or it's yourself.
+// The other person, whether you're friends, whether either of you blocked the other, and your thread with them (if
+// any messages exist yet). null when they don't exist or it's yourself.
+// canPost: friends and no block. canRead: friends, or you already have history together.
 async function loadConversation(userId, otherId) {
   if (userId === otherId) return null;
   const { rows } = await db.query(
@@ -68,7 +66,10 @@ async function loadConversation(userId, otherId) {
             EXISTS (SELECT 1 FROM friendships f
                     WHERE f.status = 'accepted'
                       AND ((f.requester_id = $1 AND f.addressee_id = u.id) OR (f.requester_id = u.id AND f.addressee_id = $1))
-            ) AS is_friend
+            ) AS is_friend,
+            EXISTS (SELECT 1 FROM user_blocks b
+                    WHERE (b.blocker_id = $1 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = $1)
+            ) AS is_blocked
      FROM users u
      LEFT JOIN profiles p ON p.user_id = u.id
      LEFT JOIN dm_threads t ON t.user_a = LEAST($1::uuid, u.id) AND t.user_b = GREATEST($1::uuid, u.id)
@@ -77,7 +78,14 @@ async function loadConversation(userId, otherId) {
   );
   const row = rows[0];
   if (!row) return null;
-  return { person: toPerson(row), threadId: row.thread_id, isFriend: row.is_friend, canRead: row.is_friend || !!row.thread_id };
+  return {
+    person: toPerson(row),
+    threadId: row.thread_id,
+    isFriend: row.is_friend,
+    isBlocked: row.is_blocked,
+    canPost: row.is_friend && !row.is_blocked,
+    canRead: row.is_friend || !!row.thread_id,
+  };
 }
 
 // Replies 404/403 and returns null when the user can't read this conversation
@@ -88,6 +96,7 @@ async function readableConversation(req, res) {
     return null;
   }
   if (!conv.canRead) {
+    auditReq(req, 'chat_forbidden', { chat: 'dm', other: req.params.id });
     res.status(403).json(NOT_FRIENDS);
     return null;
   }
@@ -107,17 +116,21 @@ router.get('/', async (req, res) => {
                       WHERE f.status = 'accepted'
                         AND ((f.requester_id = $1 AND f.addressee_id = u.id) OR (f.requester_id = u.id AND f.addressee_id = $1))
               ) AS is_friend,
+              EXISTS (SELECT 1 FROM user_blocks b
+                      WHERE (b.blocker_id = $1 AND b.blocked_id = u.id) OR (b.blocker_id = u.id AND b.blocked_id = $1)
+              ) AS is_blocked,
+              t.id AS thread_id,
               (SELECT count(*) FROM dm_messages um
                 WHERE um.thread_id = t.id AND um.sender_id <> $1 AND um.deleted_at IS NULL
                   AND um.created_at > COALESCE(r.last_read_at, '-infinity'))::int AS unread_count,
-              lm.id AS lm_id, lm.sender_id AS lm_sender_id, lm.body AS lm_body,
+              lm.id AS lm_id, lm.sender_id AS lm_sender_id, lm.body AS lm_body, lm.body_enc AS lm_body_enc,
               lm.created_at AS lm_created_at, lm.deleted_at AS lm_deleted_at
        FROM dm_threads t
        JOIN users u ON u.id = CASE WHEN t.user_a = $1 THEN t.user_b ELSE t.user_a END
        LEFT JOIN profiles p ON p.user_id = u.id
        LEFT JOIN dm_reads r ON r.thread_id = t.id AND r.user_id = $1
        JOIN LATERAL (
-         SELECT m.id, m.sender_id, m.body, m.created_at, m.deleted_at
+         SELECT m.id, m.sender_id, m.body, m.body_enc, m.created_at, m.deleted_at
          FROM dm_messages m
          WHERE m.thread_id = t.id
          ORDER BY m.created_at DESC, m.id DESC
@@ -130,13 +143,15 @@ router.get('/', async (req, res) => {
     res.json({
       conversations: rows.map((row) => ({
         person: toPerson(row),
-        canPost: row.is_friend,
+        canPost: row.is_friend && !row.is_blocked,
         unreadCount: row.unread_count,
         lastMessage: toMessage({
           id: row.lm_id,
+          thread_id: row.thread_id,
           sender_id: row.lm_sender_id,
           recipient_id: row.lm_sender_id === req.userId ? row.id : req.userId,
           body: row.lm_body,
+          body_enc: row.lm_body_enc,
           created_at: row.lm_created_at,
           deleted_at: row.lm_deleted_at,
         }),
@@ -167,7 +182,7 @@ router.get('/:id/messages', async (req, res) => {
       ));
     }
     res.json({
-      conversation: { person: conv.person, canPost: conv.isFriend },
+      conversation: { person: conv.person, canPost: conv.canPost },
       messages: rows.slice(0, limit).map(toMessage),
       hasMore: rows.length > limit,
     });
@@ -189,9 +204,17 @@ router.post('/:id/messages', async (req, res) => {
   try {
     const conv = await loadConversation(req.userId, req.params.id);
     if (!conv) return res.status(404).json({ error: 'Person not found.' });
-    if (!conv.isFriend) return res.status(403).json(NOT_FRIENDS);
-    if (tooFast(req.userId)) {
-      return res.status(429).json({ error: "You're sending messages too fast. Wait a moment.", code: 'rate-limited' });
+    if (conv.isBlocked) {
+      auditReq(req, 'chat_forbidden', { chat: 'dm', other: req.params.id, why: 'blocked' });
+      return res.status(403).json(BLOCKED);
+    }
+    if (!conv.isFriend) {
+      auditReq(req, 'chat_forbidden', { chat: 'dm', other: req.params.id, why: 'not-friends' });
+      return res.status(403).json(NOT_FRIENDS);
+    }
+    if (chatSends.tooFast(req.userId)) {
+      auditReq(req, 'rate_limited', 'dm');
+      return res.status(429).json(RATE_LIMITED);
     }
 
     client = await db.connect();
@@ -204,9 +227,11 @@ router.post('/:id/messages', async (req, res) => {
       [req.userId, req.params.id]
     );
     const threadId = threads[0].id;
+    // The id is made here so the ciphertext can be bound to this exact row (see security/crypto.js)
+    const messageId = crypto.randomUUID();
     const { rows: inserted } = await client.query(
-      `INSERT INTO dm_messages (thread_id, sender_id, body) VALUES ($1, $2, $3) RETURNING id, created_at`,
-      [threadId, req.userId, body]
+      `INSERT INTO dm_messages (id, thread_id, sender_id, body_enc) VALUES ($1, $2, $3, $4) RETURNING id, created_at`,
+      [messageId, threadId, req.userId, sealBody(body, 'dm_messages', threadId, messageId)]
     );
     const createdAt = inserted[0].created_at;
     await client.query(`UPDATE dm_threads SET last_message_at = $2 WHERE id = $1`, [threadId, createdAt]);
@@ -271,10 +296,13 @@ router.delete('/:id/messages/:messageId', async (req, res) => {
     const msg = rows[0];
     if (!msg) return res.status(404).json({ error: 'Message not found.' });
     if (msg.sender_id !== req.userId) {
+      auditReq(req, 'chat_forbidden', { chat: 'dm', why: 'delete-not-own' });
       return res.status(403).json({ error: 'You can only delete your own messages.', code: 'not-allowed' });
     }
     if (!msg.deleted_at) {
-      await db.query(`UPDATE dm_messages SET deleted_at = now(), body = '' WHERE id = $1`, [req.params.messageId]);
+      await db.query(`UPDATE dm_messages SET deleted_at = now(), body = NULL, body_enc = NULL WHERE id = $1`, [
+        req.params.messageId,
+      ]);
       emitToUsers([req.userId, req.params.id], 'dm:deleted', {
         messageId: req.params.messageId,
         senderId: req.userId,

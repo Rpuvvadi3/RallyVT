@@ -4,6 +4,10 @@ const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
 const { PERSON_COLUMNS, toPerson, firstName, loadMutuals, loadFriendStatus } = require('../people');
 const { sendError, uuidParam } = require('../route-helpers');
+const { isBlockedEitherWay } = require('../security/blocks');
+
+// Same reply whichever of the two did the blocking, so it doesn't reveal who blocked whom
+const CANT_ADD = { error: "You can't add this person as a friend.", code: 'blocked' };
 
 // Router for these routes; every one needs a login, so the current user is always req.userId
 const router = express.Router();
@@ -102,6 +106,7 @@ router.post('/:id/request', async (req, res) => {
     if (req.params.id === req.userId) return res.status(400).json({ error: "You can't add yourself as a friend." });
     const user = await db.query('SELECT 1 FROM users WHERE id = $1', [req.params.id]);
     if (user.rowCount === 0) return res.status(404).json({ error: 'User not found.' });
+    if (await isBlockedEitherWay(req.userId, req.params.id)) return res.status(403).json(CANT_ADD);
 
     // They already sent me a request: accept it
     if (await acceptPending(req.userId, req.params.id)) return res.json({ friendStatus: 'friends' });
@@ -133,6 +138,7 @@ router.delete('/:id/request', async (req, res) => {
 // POST /friends/:id/accept: accepts the pending request they sent me, which makes us friends
 router.post('/:id/accept', async (req, res) => {
   try {
+    if (await isBlockedEitherWay(req.userId, req.params.id)) return res.status(403).json(CANT_ADD);
     if (!(await acceptPending(req.userId, req.params.id))) {
       return res.status(404).json({ error: 'No friend request to accept.' });
     }

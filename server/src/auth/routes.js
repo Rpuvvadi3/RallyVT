@@ -7,8 +7,24 @@ const db = require('../db');
 const { photoExtension } = require('../uploads');
 const tokens = require('./tokens');
 const { sendCodeEmail } = require('./mailer');
+const { createLimiter } = require('../security/rate-limit');
+const { auditReq } = require('../security/audit');
+const { disconnectUser } = require('../chat/socket');
 
 const router = express.Router();
+
+// Brute-force protection (in memory, per server). Failed logins are counted per account and per IP, so guessing
+// one person's password and spraying many accounts from one place are both slowed down.
+const FIFTEEN_MINUTES = 15 * 60 * 1000;
+const failedLoginsByAccount = createLimiter({ max: 5, windowMs: FIFTEEN_MINUTES });
+const failedLoginsByIp = createLimiter({ max: 30, windowMs: FIFTEEN_MINUTES });
+const codeSendsByIp = createLimiter({ max: 10, windowMs: FIFTEEN_MINUTES });
+const codeChecksByIp = createLimiter({ max: 30, windowMs: FIFTEEN_MINUTES });
+
+const TOO_MANY_LOGINS = {
+  error: 'Too many tries. Wait 15 minutes, then log in again.',
+  code: 'too-many-attempts',
+};
 
 const CODE_TTL_MINUTES = 10;
 const RESEND_COOLDOWN_SECONDS = 30;
@@ -71,6 +87,10 @@ router.post('/send-code', async (req, res) => {
     return res.status(400).json({ error: 'Enter a valid VT PID.', code: 'invalid-email' });
   }
   const email = `${pid}@vt.edu`;
+  if (codeSendsByIp.tooFast(req.ip)) {
+    auditReq(req, 'rate_limited', 'send-code');
+    return res.status(429).json({ error: 'Too many codes requested. Try again in a few minutes.', code: 'rate-limited' });
+  }
 
   try {
     const existing = await db.query('SELECT password_hash FROM users WHERE email = $1', [email]);
@@ -111,6 +131,10 @@ router.post('/send-code', async (req, res) => {
 router.post('/verify-code', async (req, res) => {
   const email = `${toPid(req.body?.pid)}@vt.edu`;
   const code = String(req.body?.code || '');
+  if (codeChecksByIp.tooFast(req.ip)) {
+    auditReq(req, 'rate_limited', 'verify-code');
+    return res.status(429).json({ error: 'Too many tries. Try again in a few minutes.', code: 'too-many-attempts' });
+  }
 
   try {
     const { rows } = await db.query('SELECT * FROM email_verifications WHERE email = $1', [email]);
@@ -187,7 +211,7 @@ router.post('/signup', upload.single('photo'), async (req, res) => {
         .status(409)
         .json({ error: 'This email already has a RallyVT account.', code: 'account-exists' });
     }
-    res.status(201).json({ token: tokens.signSession(rows[0].id), user: publicUser(rows[0]) });
+    res.status(201).json({ token: tokens.signSession(rows[0].id, rows[0].token_version ?? 0), user: publicUser(rows[0]) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Could not create your account.' });
@@ -199,16 +223,26 @@ router.post('/login', async (req, res) => {
   const email = `${toPid(req.body?.identifier)}@vt.edu`;
   const password = String(req.body?.password || '');
 
+  // Checked before bcrypt, so a locked account costs no hashing work and gives no hint whether the password was right
+  if (failedLoginsByAccount.isLimited(email) || failedLoginsByIp.isLimited(req.ip)) {
+    auditReq(req, 'login_throttled', { account: email });
+    return res.status(429).json(TOO_MANY_LOGINS);
+  }
+
   try {
     const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email]);
     const user = rows[0];
     const ok = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
     if (!user?.password_hash || !ok) {
+      failedLoginsByAccount.hit(email);
+      failedLoginsByIp.hit(req.ip);
+      auditReq(req, 'login_failed', { account: email });
       return res
         .status(401)
         .json({ error: 'Incorrect VT email or password.', code: 'invalid-credentials' });
     }
-    res.json({ token: tokens.signSession(user.id), user: publicUser(user) });
+    failedLoginsByAccount.reset(email);
+    res.json({ token: tokens.signSession(user.id, user.token_version ?? 0), user: publicUser(user) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Could not log in.' });
@@ -226,6 +260,23 @@ router.get('/me', tokens.requireAuth, async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Could not load your account.' });
+  }
+});
+
+// POST /auth/logout-all: signs this account out everywhere. Every token issued so far stops working (including the
+// one making this request) and live chat connections are dropped. The app then logs in again.
+router.post('/logout-all', tokens.requireAuth, async (req, res) => {
+  try {
+    const { rowCount } = await db.query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [req.userId]);
+    if (rowCount === 0) return res.status(404).json({ error: 'Account not found.', code: 'unauthorized' });
+    tokens.forgetTokenVersion(req.userId);
+    disconnectUser(req.userId);
+    auditReq(req, 'logout_all');
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('POST /auth/logout-all failed:', err.code || '', err.message);
+    if (err.code === '42703') return res.status(503).json({ error: 'Signing out everywhere is not set up yet.' });
+    res.status(500).json({ error: 'Could not sign you out everywhere.' });
   }
 });
 

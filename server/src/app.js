@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const path = require('path');
 const authRoutes = require('./auth/routes');
 const profileRoutes = require('./profiles/routes');
@@ -14,11 +15,33 @@ const groupRoutes = require('./groups/routes');
 const chatRoutes = require('./chat/routes');
 const dmRoutes = require('./dms/routes');
 const notificationRoutes = require('./notifications/routes');
+const reportRoutes = require('./reports/routes');
+const { allowedOrigin, corsOptions } = require('./security/cors');
+const { auditReq } = require('./security/audit');
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+// Behind a hosting proxy that terminates HTTPS (Render, Fly, nginx), set TRUST_PROXY=1 so req.ip is the phone's
+// address (rate limits and the security log depend on it) instead of the proxy's.
+if (process.env.TRUST_PROXY) {
+  const hops = Number(process.env.TRUST_PROXY);
+  app.set('trust proxy', Number.isInteger(hops) ? hops : process.env.TRUST_PROXY);
+}
+
+// Security headers: HSTS (browsers stick to HTTPS once they've seen it), nosniff, no framing, no referrer leaks.
+// Photos in /uploads are shown by the Expo web app on another origin, so they may be loaded cross-origin.
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+
+// Browsers on websites we don't list are refused outright, not just denied the CORS headers (see security/cors.js)
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (allowedOrigin(origin) || origin === `${req.protocol}://${req.get('host')}`) return next(); // or same-origin
+  auditReq(req, 'cors_rejected', { origin });
+  return res.status(403).json({ error: 'This website is not allowed to use the Rally VT API.', code: 'origin-not-allowed' });
+});
+app.use(cors(corsOptions));
+// The largest JSON body any route takes (the Create Event draft, 64 KB); routes set tighter limits of their own
+app.use(express.json({ limit: '64kb' }));
 app.use('/uploads', express.static(path.join(__dirname, '..', 'uploads')));
 
 app.use('/auth', authRoutes);
@@ -35,5 +58,6 @@ app.use('/events', chatRoutes.eventChat); // event chat messages
 app.use('/chats', chatRoutes.chats); // the Messages tab's list of chats
 app.use('/dms', dmRoutes); // direct messages between friends (needs 008_direct_messages.sql)
 app.use('/notifications', notificationRoutes); // the in-app inbox (needs 009_notifications_waitlist.sql)
+app.use('/reports', reportRoutes); // reporting a chat message (needs 010_security.sql)
 
 module.exports = app;

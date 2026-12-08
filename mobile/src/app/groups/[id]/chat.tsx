@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Avatar } from '@/components/events/avatar';
 import { TopBar } from '@/components/events/top-bar';
+import { ReportSheet, type ReportTarget } from '@/components/safety/report-sheet';
 import { fonts, GUTTER, rally, shadow, type } from '@/constants/event-theme';
 import { clock } from '@/lib/events/format';
 import {
@@ -62,6 +63,8 @@ export default function GroupChatScreen() {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [report, setReport] = useState<ReportTarget | null>(null);
+  const [notice, setNotice] = useState('');
   const [text, setTextState] = useState('');
   const textRef = useRef(''); // the live text, so two taps in the same instant can't both send it
   const setText = useCallback((v: string) => {
@@ -337,7 +340,19 @@ export default function GroupChatScreen() {
                       <Text style={styles.dayText}>{dayHeading(m.createdAt)}</Text>
                     </View>
                   )}
-                  <Bubble mine={m.mine} name={m.sender.name} photoUrl={m.sender.photoUrl} body={m.body} meta={clock(m.createdAt)} showSender={showSender} />
+                  <Bubble
+                    mine={m.mine}
+                    name={m.sender.name}
+                    photoUrl={m.sender.photoUrl}
+                    body={m.body}
+                    meta={clock(m.createdAt)}
+                    showSender={showSender}
+                    onLongPress={
+                      m.mine
+                        ? undefined
+                        : () => setReport({ chatKind: 'group', chatId: id, messageId: m.id, senderName: m.sender.name })
+                    }
+                  />
                 </View>
               );
             })}
@@ -383,7 +398,24 @@ export default function GroupChatScreen() {
             </Pressable>
           </View>
           {text.length > MESSAGE_MAX - 100 && <Text style={styles.counter}>{text.length}/{MESSAGE_MAX}</Text>}
+          {notice !== '' && (
+            <Text style={styles.counter} accessibilityLiveRegion="polite">
+              {notice}
+            </Text>
+          )}
         </>
+      )}
+      {report && (
+        <ReportSheet
+          {...report}
+          onClose={(message) => {
+            setReport(null);
+            if (message) {
+              setNotice(message);
+              setTimeout(() => setNotice(''), 4000);
+            }
+          }}
+        />
       )}
     </KeyboardAvoidingView>
   );
@@ -397,6 +429,7 @@ function Bubble({
   meta,
   showSender = false,
   state,
+  onLongPress,
 }: {
   mine: boolean;
   name: string;
@@ -405,9 +438,15 @@ function Bubble({
   meta: string;
   showSender?: boolean;
   state?: 'sending' | 'failed';
+  onLongPress?: () => void; // someone else's message: report it
 }) {
   return (
-    <View style={[styles.row, mine ? styles.rowMine : styles.rowTheirs]}>
+    <Pressable
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      disabled={!onLongPress}
+      style={[styles.row, mine ? styles.rowMine : styles.rowTheirs]}
+      accessibilityHint={onLongPress ? 'Long press to report' : undefined}>
       {!mine && <View style={{ width: 30 }}>{showSender && <Avatar name={name} photoUrl={photoUrl} size={30} />}</View>}
       <View style={[styles.col, mine && { alignItems: 'flex-end' }]}>
         {showSender && <Text style={styles.sender}>{name}</Text>}
@@ -418,7 +457,7 @@ function Bubble({
         </View>
         <Text style={[styles.meta, state === 'failed' && { color: rally.error }]}>{meta}</Text>
       </View>
-    </View>
+    </Pressable>
   );
 }
 

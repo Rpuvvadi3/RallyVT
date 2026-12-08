@@ -11,9 +11,13 @@
 //   GET/POST/DELETE /groups/:id/events[/:eventId]           -> events linked to a group (see event-routes.js)
 // Owner leaving: ownership passes to the longest-standing admin, else the longest-standing member; if they were the
 // last member the group is deleted. A group therefore never ends up without an owner.
+const crypto = require('crypto');
 const express = require('express');
 const db = require('../db');
 const { requireAuth } = require('../auth/tokens');
+const { readBody, sealBody } = require('../security/crypto');
+const { chatSends, RATE_LIMITED } = require('../security/rate-limit');
+const { auditReq } = require('../security/audit');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -45,6 +49,8 @@ function shape(r) {
 function sendError(res, err, what) {
   console.error(`${what} failed:`, err.code || '', err.message);
   // 42P01 = the groups tables have not been created yet (migration not applied)
+  // 42703 = a column from 010_security.sql (encrypted message text) is missing
+  if (err.code === '42703') return res.status(503).json({ code: 'security-not-set-up', error: "Group chat isn't set up on the server yet." });
   if (err.code === '42P01') return res.status(503).json({ code: 'groups-not-set-up', error: "Groups aren't set up on the server yet." });
   return res.status(500).json({ error: 'Something went wrong. Please try again.' });
 }
@@ -236,7 +242,7 @@ router.use('/:id/events', require('./event-routes')); // group events: GET/POST 
 //   POST /groups/:id/messages { body, clientId }   -> 201 { message } | 200 { message, duplicate: true } if clientId was already sent
 const MSG_MAX = 1000;
 const MSG_SELECT = `
-  SELECT m.id, m.seq::text AS seq, m.client_id, m.body, m.created_at, m.sender_id,
+  SELECT m.id, m.group_id, m.seq::text AS seq, m.client_id, m.body, m.body_enc, m.created_at, m.sender_id,
          COALESCE(p.full_name, NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), split_part(u.email, '@', 1)) AS sender_name,
          COALESCE(p.photo_url, u.photo_url) AS sender_photo
     FROM group_messages m
@@ -248,7 +254,7 @@ function shapeMessage(r, me) {
     id: r.id,
     seq: Number(r.seq),
     clientId: r.client_id,
-    body: r.body,
+    body: readBody(r, 'group_messages', r.group_id, r.id), // encrypted at rest (security/crypto.js)
     createdAt: r.created_at,
     sender: { id: r.sender_id, name: r.sender_name, photoUrl: r.sender_photo || null },
     mine: r.sender_id === me,
@@ -283,7 +289,10 @@ router.get('/:id/messages', async (req, res) => {
   try {
     const access = await chatAccess(req.params.id, req.userId);
     if (access === 'missing') return res.status(404).json({ error: 'Group not found.' });
-    if (access === 'nonmember') return res.status(403).json(NOT_MEMBER);
+    if (access === 'nonmember') {
+      auditReq(req, 'chat_forbidden', { chat: 'group', groupId: req.params.id });
+      return res.status(403).json(NOT_MEMBER);
+    }
     let rows;
     if (after !== null) {
       ({ rows } = await db.query(`${MSG_SELECT} WHERE m.group_id = $1 AND m.seq > $2::bigint ORDER BY m.seq ASC LIMIT $3`, [req.params.id, after, limit + 1]));
@@ -296,8 +305,12 @@ router.get('/:id/messages', async (req, res) => {
     const hasMore = rows.length > limit; // after: even newer messages waiting. otherwise: older history exists.
     rows = rows.slice(0, limit);
     if (after === null) rows.reverse(); // oldest first
-    const messages = rows.map((r) => shapeMessage(r, req.userId));
-    const lastSeq = messages.length ? messages[messages.length - 1].seq : after !== null ? Number(after) : null;
+    // The cursor counts every message, but people the user blocked are left out of what they see. Filtering after
+    // the query (not in SQL) keeps lastSeq moving past hidden messages, so polling doesn't fetch them again.
+    const lastSeq = rows.length ? Number(rows[rows.length - 1].seq) : after !== null ? Number(after) : null;
+    const { rows: blockedRows } = await db.query('SELECT blocked_id FROM user_blocks WHERE blocker_id = $1', [req.userId]);
+    const blocked = new Set(blockedRows.map((b) => b.blocked_id));
+    const messages = rows.filter((r) => !blocked.has(r.sender_id)).map((r) => shapeMessage(r, req.userId));
     res.json({ messages, hasMore, lastSeq });
   } catch (err) {
     sendError(res, err, 'GET /groups/:id/messages');
@@ -323,13 +336,26 @@ router.post('/:id/messages', express.json({ limit: '8kb' }), async (req, res) =>
     const m = await client.query('SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2', [req.params.id, req.userId]);
     if (!m.rows[0]) {
       await client.query('ROLLBACK');
+      auditReq(req, 'chat_forbidden', { chat: 'group', groupId: req.params.id });
       return res.status(403).json(NOT_MEMBER);
     }
+    // A retry of a message that was already saved isn't a new send, so only new ones count toward the limit
+    const dup = await client.query(
+      'SELECT 1 FROM group_messages WHERE group_id = $1 AND sender_id = $2 AND client_id = $3',
+      [req.params.id, req.userId, b.clientId]
+    );
+    if (!dup.rows[0] && chatSends.tooFast(req.userId)) {
+      await client.query('ROLLBACK');
+      auditReq(req, 'rate_limited', 'group-chat');
+      return res.status(429).json(RATE_LIMITED);
+    }
     // The sender is always the logged-in user. A retry with the same clientId inserts nothing and returns the original.
+    // The id is made here so the encrypted text is bound to this row (security/crypto.js).
+    const messageId = crypto.randomUUID();
     const ins = await client.query(
-      `INSERT INTO group_messages (group_id, sender_id, body, client_id) VALUES ($1, $2, $3, $4)
+      `INSERT INTO group_messages (id, group_id, sender_id, body_enc, client_id) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (group_id, sender_id, client_id) DO NOTHING RETURNING id`,
-      [req.params.id, req.userId, text, b.clientId]
+      [messageId, req.params.id, req.userId, sealBody(text, 'group_messages', req.params.id, messageId), b.clientId]
     );
     const row = ins.rows[0]
       ? await client.query(`${MSG_SELECT} WHERE m.id = $1`, [ins.rows[0].id])

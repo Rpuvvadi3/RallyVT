@@ -94,3 +94,16 @@ docker rm -f rally-pg-test
 ```
 `db/rollback/004_..._DOWN_LOCAL_TEST_ONLY.sql` and `005_..._DOWN_LOCAL_TEST_ONLY.sql` are **destructive, local-test-only**. They drop only the tables their migration created (no CASCADE),
 refuse to run unless the tool targets a local database, and also refuse in SQL unless the database name contains `test`, `local`, `tmp` or `scratch`.
+
+## 10. Migration 010 (security): extra steps
+Apply `010_security.sql` with the same Steps A-D. Expect the snapshot compare to report that `users`, `dm_messages`, `event_messages` and
+`group_messages` changed **columns and constraints** (new `token_version` / `body_enc`, the message-text checks replaced). Row contents must not change.
+Then, with every server already running the new code and the team's shared `CHAT_ENCRYPTION_KEYS`:
+```
+npm run db:encrypt-chats -- --shared --dry-run      # counts only
+$env:ALLOW_SHARED_DB_MIGRATION = 'I_HAVE_TEAM_APPROVAL'
+npm run db:encrypt-chats -- --shared                # must end with "0 still in plain text" for all three tables
+Remove-Item Env:ALLOW_SHARED_DB_MIGRATION
+```
+After the backfill, the Neon recovery branch from Step B is the **only** copy of the plain-text messages: delete it once the app is confirmed working.
+Details: `docs/security-team-notes.md`.

@@ -1,5 +1,8 @@
 // Group chat API (GET/POST /groups/:id/messages) against REAL PostgreSQL. Skipped unless TEST_DATABASE_URL points at a local database.
 //   TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:55432/rally_test node --test test/groups-chat.test.js
+// The race tests below fire bursts of 40 sends, so this file lifts the per-person send limit. The limit itself is
+// tested in chat-security-real.test.js.
+process.env.CHAT_SEND_LIMIT = '1000';
 const H = require('./harness');
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -76,8 +79,12 @@ test('two members exchange messages; both see them in order with sender info', r
 test('messages persist: they are read back from the database, not from memory', real, async () => {
   const { a, gid } = await pair();
   await send(gid, a, 'saved for later');
-  const row = (await H.db.query('SELECT body, sender_id FROM group_messages WHERE group_id = $1', [gid])).rows;
-  assert.deepEqual(row, [{ body: 'saved for later', sender_id: a.id }]);
+  const row = (await H.db.query('SELECT body, body_enc, sender_id FROM group_messages WHERE group_id = $1', [gid])).rows;
+  assert.equal(row.length, 1);
+  assert.equal(row[0].sender_id, a.id);
+  // Stored encrypted (010_security.sql): no plain text column, and the ciphertext doesn't contain the words
+  assert.equal(row[0].body, null);
+  assert.ok(Buffer.isBuffer(row[0].body_enc) && !row[0].body_enc.includes(Buffer.from('saved for later')));
   assert.deepEqual(bodies(await read(gid, a)), ['saved for later']);
 });
 

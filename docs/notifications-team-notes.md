@@ -42,6 +42,8 @@ await notifyUsers(userIds, { type: 'event_updated', title: eventTitle, body, eve
   optionally a look in `LOOK` in `mobile/src/components/notifications/notification-card.tsx`. No migration needed.
 
 ## Which notifications exist
+Reports, blocks and other security events are **not** notifications; they go to the security log. See `docs/security-team-notes.md`.
+
 | Type | Sent when | Can be muted? |
 |---|---|---|
 | `waitlist_offer` | A spot is reserved for you | No |
