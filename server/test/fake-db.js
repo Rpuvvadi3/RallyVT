@@ -49,7 +49,7 @@ async function run(sql, p = []) {
       .sort(byName).slice(offset, offset + limit).map((g) => view(g, userId));
     return { rows };
   }
-  if (/FROM group_members m WHERE m\.group_id = \$1\s+ORDER BY/.test(sql)) {
+  if (/FROM group_members m[\s\S]*WHERE m\.group_id = \$1\s+ORDER BY/.test(sql)) {
     const rank = { owner: 0, admin: 1, member: 2 };
     return { rows: state.members.filter((m) => m.group_id === p[0]).sort((a, b) => rank[a.role] - rank[b.role] || a.joined_at - b.joined_at) };
   }

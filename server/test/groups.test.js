@@ -124,6 +124,7 @@ test('members list: members only, owner first', async () => {
   const r = await call('GET', `/groups/${id}/members`, b);
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.members.map((m) => [m.userId, m.role]), [[a.id, 'owner'], [b.id, 'member']]);
+  if (H.REAL) assert.ok(r.body.members.every((m) => typeof m.name === 'string' && m.name.length > 0), 'members come with a display name');
   assert.equal((await call('GET', `/groups/${uid()}/members`, b)).status, 404);
 });
 

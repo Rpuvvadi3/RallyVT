@@ -45,7 +45,10 @@ export default function GroupDetailsScreen() {
         const list = g.isMember ? await getMembers(id) : null;
         if (req !== latest.current) return;
         setMembers(list);
-        const wanted = [...new Set([g.ownerId, ...(list ?? []).map((m) => m.userId)])];
+        // The member list carries names, so only look up the ones it didn't (e.g. the owner for non-members)
+        const given = Object.fromEntries((list ?? []).filter((m) => m.name).map((m) => [m.userId, m.name as string]));
+        setNames((prev) => ({ ...prev, ...given }));
+        const wanted = [...new Set([g.ownerId, ...(list ?? []).map((m) => m.userId)])].filter((uid) => !given[uid]);
         const found = await Promise.all(wanted.map(async (uid) => [uid, await memberName(uid)] as const));
         if (req === latest.current) setNames((prev) => ({ ...prev, ...Object.fromEntries(found) }));
       } catch (err) {

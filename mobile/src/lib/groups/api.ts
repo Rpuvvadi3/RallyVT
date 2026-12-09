@@ -19,7 +19,7 @@ export type Group = {
   myRole: 'owner' | 'admin' | 'member' | null;
 };
 
-export type GroupMember = { userId: string; role: 'owner' | 'admin' | 'member'; joinedAt: string };
+export type GroupMember = { userId: string; role: 'owner' | 'admin' | 'member'; joinedAt: string; name?: string };
 
 // "other" is shown to students as "Community"
 export const TYPE_META: Record<GroupType, { label: string; longLabel: string; icon: IconName; blurb: string }> = {

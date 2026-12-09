@@ -19,6 +19,7 @@ const { checkMessage, FLAGGED_CODE, FLAGGED_MESSAGE } = require('../moderation')
 const { readBody, sealBody } = require('../security/crypto');
 const { chatSends, RATE_LIMITED } = require('../security/rate-limit');
 const { auditReq } = require('../security/audit');
+const { DISPLAY_NAME } = require('../chat/access');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -157,12 +158,15 @@ router.get('/:id/members', async (req, res) => {
     if (!group) return res.status(404).json({ error: 'Group not found.' });
     if (!group.isMember) return res.status(403).json({ error: 'Join this group to see its members.' });
     const { rows } = await db.query(
-      `SELECT m.user_id, m.role, m.joined_at
-         FROM group_members m WHERE m.group_id = $1
+      `SELECT m.user_id, m.role, m.joined_at, ${DISPLAY_NAME} AS name
+         FROM group_members m
+         JOIN users u ON u.id = m.user_id
+         LEFT JOIN profiles p ON p.user_id = m.user_id
+        WHERE m.group_id = $1
         ORDER BY (m.role = 'owner') DESC, (m.role = 'admin') DESC, m.joined_at, m.user_id`,
       [req.params.id]
     );
-    res.json({ members: rows.map((r) => ({ userId: r.user_id, role: r.role, joinedAt: r.joined_at })) });
+    res.json({ members: rows.map((r) => ({ userId: r.user_id, role: r.role, joinedAt: r.joined_at, name: r.name })) });
   } catch (err) {
     sendError(res, err, 'GET /groups/:id/members');
   }
