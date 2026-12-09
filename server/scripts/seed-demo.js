@@ -24,7 +24,9 @@ const TZ = 'America/New_York';
 const HB = 'd0000000-0000-0000-0000-000000000001'; // Hokie Bird
 const HF = 'd0000000-0000-0000-0000-000000000002'; // Jamie Carter
 const SERIES = 'd2000000-0000-0000-0000-000000000001';
-const GROUP = 'd3000000-0000-0000-0000-000000000001';
+const GROUP = 'd3000000-0000-0000-0000-000000000001'; // Hokie Pickleball Club (Hokie Bird owns it)
+const GROUP_STUDY = 'd3000000-0000-0000-0000-000000000002'; // Torg Study Crew (Maya's)
+const GROUP_FOOTBALL = 'd3000000-0000-0000-0000-000000000003'; // IM flag football team (Jordan's)
 const host = (n) => `10000000-0000-0000-0000-00000000000${n}`; // 1 Jordan, 2 Tyler, 3 Maya, 4 Devon, 5 Chris, 6 Priya
 const student = (n) => `20000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
 const students = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => student(from + i));
@@ -107,7 +109,7 @@ async function main() {
     const me = [HB, HF];
     await q("DELETE FROM events WHERE id::text LIKE 'd1000000-0000-0000-0000-%'");
     await q('DELETE FROM event_series WHERE host_id = ANY($1)', [me]); // its dates go with it (ON DELETE CASCADE)
-    await q('DELETE FROM groups WHERE id = $1', [GROUP]);
+    await q('DELETE FROM groups WHERE id = ANY($1)', [[GROUP, GROUP_STUDY, GROUP_FOOTBALL]]);
     for (const table of ['event_rsvps', 'event_saves', 'event_invites', 'event_waitlist', 'event_chat_reads', 'notifications', 'notification_settings']) {
       await q(`DELETE FROM ${table} WHERE user_id = ANY($1)`, [me]);
     }
@@ -282,6 +284,46 @@ async function main() {
       await q('INSERT INTO group_messages (id, group_id, sender_id, body_enc, client_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)', [id, GROUP, sender, sealBody(text, 'group_messages', GROUP, id), crypto.randomUUID(), at]);
     }
 
+    // Two more groups Hokie Bird belongs to (owned by others)
+    const moreGroups = [
+      {
+        id: GROUP_STUDY, name: 'Torg Study Crew', type: 'other', owner: host(3),
+        description: 'Late-night study tables on the Torg Bridge. CS, math, whatever you have due.',
+        members: [[HB, 'member'], [HF, 'admin'], ...students(12, 18).map((u) => [u, 'member'])],
+        event: 2,
+        chat: [
+          [host(3), 'Booked the whiteboards on the bridge for tonight 📝', ago(600)],
+          [student(13), 'Is anyone doing the 3114 project? I need a rubber duck', ago(420)],
+          [HF, 'Me! Sitting at the center pod', ago(410)],
+          [HB, "I'll bring cookies again 🍪", ago(120)],
+          [host(3), 'MVP', ago(110)],
+        ],
+      },
+      {
+        id: GROUP_FOOTBALL, name: 'Gobbler Gang IM Flag Football', type: 'intramural', owner: host(1),
+        description: 'Co-rec intramural flag football team. Games Sunday afternoons, practice on the Drillfield.',
+        members: [[HB, 'admin'], ...students(20, 28).map((u) => [u, 'member'])],
+        event: 10,
+        chat: [
+          [host(1), 'Practice this weekend before our playoff game, pickup game counts!', ago(1300)],
+          [student(24), 'Who has the pinnies?', ago(900)],
+          [HB, 'I have them, bringing all 10', ago(880)],
+          [student(21), 'Let\'s gooo 🦃🏈', ago(300)],
+        ],
+      },
+    ];
+    for (const g of moreGroups) {
+      await q('INSERT INTO groups (id, name, description, type, owner_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)', [g.id, g.name, g.description, g.type, g.owner, ago(30 * 1440)]);
+      for (const [u, role] of [[g.owner, 'owner'], ...g.members]) {
+        await q('INSERT INTO group_members (group_id, user_id, role, joined_at) VALUES ($1, $2, $3, $4)', [g.id, u, role, ago(25 * 1440)]);
+      }
+      await q('INSERT INTO group_events (group_id, event_id, added_by) VALUES ($1, $2, $3)', [g.id, eventId(g.event), g.owner]);
+      for (const [sender, text, at] of g.chat) {
+        const id = crypto.randomUUID();
+        await q('INSERT INTO group_messages (id, group_id, sender_id, body_enc, client_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)', [id, g.id, sender, sealBody(text, 'group_messages', g.id, id), crypto.randomUUID(), at]);
+      }
+    }
+
     // ---------------------------------------------------------------- notifications (worded like the server's own, see notifications/notify.js)
     const note = (type, n, title, body, actor, at, read, data = {}) =>
       q(`INSERT INTO notifications (user_id, type, title, body, event_id, actor_id, data, read_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -289,6 +331,14 @@ async function main() {
     await note('event_updated', 5, 'Board Game Night: Catan & Codenames', 'The host updated the time.', host(5), ago(95), false, { changes: ['time'] });
     await note('event_reminder', 1, 'Pickup Spikeball on the Drillfield', `Starts at ${clock(startedHalfHourAgo)} at Drillfield North-West.`, null, new Date(startedHalfHourAgo.getTime() - 3600000), true, { startsAt: startedHalfHourAgo, before: '1h' });
     await note('event_cancelled', 15, 'Frisbee Golf at the Duck Pond', 'The host cancelled this rally.', host(2), ago(1440), true);
+    await note('event_updated', 10, 'Flag Football Pickup', 'The host updated the location.', host(1), ago(40), false, { changes: ['location'] });
+    const tailgate = EVENTS.find((e) => e[0] === 14)[8];
+    const hoursToTailgate = Math.max(1, Math.round((tailgate.getTime() - now) / 3600000));
+    await q(
+      `INSERT INTO notifications (user_id, type, title, body, event_id, data, group_key, created_at) VALUES ($1, 'event_reminder', $2, $3, $4, $5, $6, $7)`,
+      [HB, "Hokie Bird's Tailgate Cookout", `An event you are hosting begins in ${hoursToTailgate} ${hoursToTailgate === 1 ? 'hour' : 'hours'}.`, eventId(14),
+       JSON.stringify({ startsAt: tailgate, before: '1d' }), `reminder:${eventId(14)}:1d:${tailgate.toISOString()}`, ago(5)]
+    );
 
     await q('COMMIT');
   } catch (err) {
@@ -298,7 +348,7 @@ async function main() {
     await c.end();
   }
 
-  console.log('Demo data is ready: 2 accounts, 18 events + a 4-date weekly series, friends, DMs, event chats, a group and notifications.');
+  console.log('Demo data is ready: 2 accounts, 18 events + a 4-date weekly series, friends, DMs, event chats, 3 groups and notifications.');
   if (Object.keys(passwords).length) {
     console.log('New passwords (shown only now, save them):');
     for (const [email, pw] of Object.entries(passwords)) console.log(`  ${email.replace('@vt.edu', '')}  ${pw}`);
