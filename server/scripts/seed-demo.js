@@ -18,7 +18,7 @@ const bcrypt = require('bcrypt');
 const { Client } = require('pg');
 const { assertSafeTarget, isLocalUrl } = require('./db-guard');
 const { sealBody } = require('../src/security/crypto');
-const { wallClock, wallToInstant, addCivilDays, weekdayOf, formatIsoDate, parseRecurrence, planSeries, occurrenceId } = require('../src/events/recurrence');
+const { wallClock, wallToInstant, addCivilDays, occurrenceId } = require('../src/events/recurrence');
 
 const TZ = 'America/New_York';
 const HB = 'd0000000-0000-0000-0000-000000000001'; // Hokie Bird
@@ -108,6 +108,7 @@ async function main() {
     // ---------------------------------------------------------------- clear the previous run (only the demo's own rows)
     const me = [HB, HF];
     await q("DELETE FROM events WHERE id::text LIKE 'd1000000-0000-0000-0000-%'");
+    await q('DELETE FROM events WHERE id = $1', [occurrenceId(SERIES, 0)]); // the weekly pickleball (no longer a series)
     await q('DELETE FROM event_series WHERE host_id = ANY($1)', [me]); // its dates go with it (ON DELETE CASCADE)
     await q('DELETE FROM groups WHERE id = ANY($1)', [[GROUP, GROUP_STUDY, GROUP_FOOTBALL]]);
     for (const table of ['event_rsvps', 'event_saves', 'event_invites', 'event_waitlist', 'event_chat_reads', 'notifications', 'notification_settings']) {
@@ -154,30 +155,22 @@ async function main() {
       );
     }
 
-    // Weekly pickleball hosted by Hokie Bird: a real repeating series, worked out the same way the server does it
+    // Weekly pickleball hosted by Hokie Bird: one date (it used to be a 4-date series, which filled Messages with 4 identical chats).
+    // The id is the one the series' first date had, so re-running the seed replaces the same event.
     const firstDay = addCivilDays(today, 2);
-    const parsed = parseRecurrence({
-      frequency: 'weekly', weekdays: [weekdayOf(firstDay)], end: { kind: 'count', count: 4 }, timezone: TZ,
-      start: { date: formatIsoDate(firstDay), startMin: 18 * 60, endMin: 20 * 60 },
-    });
-    if (parsed.error) throw new Error(parsed.error);
-    const plan = planSeries(parsed.start, parsed.rule, new Date());
-    if (plan.error) throw new Error(plan.error);
-    await q(
-      `INSERT INTO event_series (id, host_id, rule, timezone, start_date, start_minute, end_minute, occurrence_count, stopped_by)
-       VALUES ($1, $2, $3::jsonb, $4, $5::date, $6, $7, $8, $9)`,
-      [SERIES, HB, JSON.stringify(parsed.rule), TZ, formatIsoDate(firstDay), parsed.start.startMin, parsed.start.endMin, plan.occurrences.length, plan.stoppedBy]
-    );
-    const seriesIds = plan.occurrences.map((o) => occurrenceId(SERIES, o.index));
-    for (const [i, o] of plan.occurrences.entries()) {
+    const pickleball = occurrenceId(SERIES, 0);
+    {
+      const start = new Date(wallToInstant(firstDay, 18 * 60, TZ).ms);
+      const end = new Date(wallToInstant(firstDay, 20 * 60, TZ).ms);
       await q(
         `INSERT INTO events (id, host_id, title, description, category, tags, starts_at, ends_at, location_name, location_details,
-                             latitude, longitude, capacity, visibility, bring_items, series_id, series_index)
+                             latitude, longitude, capacity, visibility, bring_items)
          VALUES ($1, $2, 'Weekly Pickleball Doubles', 'Rotating doubles every week. All levels, paddles provided. Come once or every week!',
-                 'sports', '{pickleball,doubles,weekly}', $3, $4, $5, 'Courts 3 & 4', $6, $7, 16, 'public', '{Water bottle}', $8, $9)`,
-        [seriesIds[i], HB, o.startsAt, o.endsAt, ...PLACES.mccomas, SERIES, o.index]
+                 'sports', '{pickleball,doubles,weekly}', $3, $4, $5, 'Courts 3 & 4', $6, $7, 16, 'public', '{Water bottle}')`,
+        [pickleball, HB, start, end, ...PLACES.mccomas]
       );
     }
+    const seriesIds = [pickleball]; // kept as a list so the RSVP and group lines below stay unchanged
 
     // ---------------------------------------------------------------- who's going, saved, invited, in line
     const rsvp = async (n, users, at = ago(2880)) => {
@@ -203,7 +196,6 @@ async function main() {
     await rsvp(22, [HB, HF, ...students(4, 22)]);
     await rsvp(23, students(5, 18));
     await rsvp(seriesIds[0], [HF, ...students(20, 27)]);
-    await rsvp(seriesIds[1], students(22, 26));
 
     await q('INSERT INTO event_waitlist (event_id, user_id, created_at) VALUES ($1, $2, $3)', [eventId(3), HB, ago(300)]);
     await q('INSERT INTO event_waitlist (event_id, user_id, created_at) VALUES ($1, $2, $3)', [eventId(3), student(33), ago(200)]);
@@ -348,7 +340,7 @@ async function main() {
     await c.end();
   }
 
-  console.log('Demo data is ready: 2 accounts, 18 events + a 4-date weekly series, friends, DMs, event chats, 3 groups and notifications.');
+  console.log('Demo data is ready: 2 accounts, 19 events, friends, DMs, event chats, 3 groups and notifications.');
   if (Object.keys(passwords).length) {
     console.log('New passwords (shown only now, save them):');
     for (const [email, pw] of Object.entries(passwords)) console.log(`  ${email.replace('@vt.edu', '')}  ${pw}`);
